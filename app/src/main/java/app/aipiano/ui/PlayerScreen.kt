@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -28,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -107,6 +109,41 @@ fun PlayerScreen(
                 modifier = modifier.fillMaxWidth(),
             )
         }
+    }
+
+    state.practiceResult?.let { result ->
+        val counts = result.timingByNoteId.values.groupingBy { it }.eachCount()
+        val section = result.sectionToRepeat
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPracticeResult,
+            title = { Text("Übungsauswertung") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Pünktlich ${counts[NoteTiming.ON_TIME] ?: 0} · " +
+                            "Zu früh ${counts[NoteTiming.EARLY] ?: 0} · " +
+                            "Zu spät ${counts[NoteTiming.LATE] ?: 0} · " +
+                            "Ausgelassen ${counts[NoteTiming.MISSED] ?: 0}",
+                    )
+                    if (section != null) {
+                        Text("Die meisten Fehler lagen bei ${formatSectionTime(section.startMs)}–" +
+                            "${formatSectionTime(section.endMs)}.")
+                    }
+                }
+            },
+            confirmButton = {
+                if (section != null) {
+                    TextButton(onClick = viewModel::repeatPracticeSection) { Text("Abschnitt wiederholen") }
+                } else {
+                    TextButton(onClick = viewModel::dismissPracticeResult) { Text("Schließen") }
+                }
+            },
+            dismissButton = {
+                if (section != null) {
+                    TextButton(onClick = viewModel::dismissPracticeResult) { Text("Schließen") }
+                }
+            },
+        )
     }
 
     if (fullscreen) {
@@ -349,4 +386,9 @@ private fun noteName(midi: Int): String = "${NoteNames[midi % 12]}${midi / 12 - 
 private fun formatTime(ms: Long): String {
     val totalSeconds = ms / 1000
     return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
+private fun formatSectionTime(ms: Long): String {
+    val remainder = ms % 1000
+    return if (remainder == 0L) formatTime(ms) else "${formatTime(ms)},%03d".format(remainder)
 }

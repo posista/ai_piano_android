@@ -22,7 +22,6 @@ import app.aipiano.settings.AppSettings
 import app.aipiano.settings.InputSourceType
 import app.aipiano.settings.PracticeHands
 import app.aipiano.settings.SettingsRepository
-import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -37,8 +36,6 @@ import kotlinx.coroutines.withContext
 
 private const val SAMPLE_ASSET = "samples/ode_an_die_freude.mid"
 private const val FRAME_MS = 16L
-/** Eine Note gilt als getroffen, wenn sie höchstens so weit vom Zeitpunkt entfernt gespielt wird. */
-private const val HIT_WINDOW_MS = 350.0
 /** Dauer, wie lange eine falsche Taste rot markiert bleibt. */
 private const val WRONG_FLASH_MS = 400L
 
@@ -68,6 +65,7 @@ data class PlayerUiState(
     val correctCount: Int = 0,
     val wrongCount: Int = 0,
     val error: String? = null,
+    val practiceResult: PracticeResult? = null,
 )
 
 /**
@@ -87,6 +85,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var activeType: InputSourceType? = null
     private val sourceJobs = mutableListOf<Job>()
     private var clockJob: Job? = null
+    private var practiceRun: PracticeRun? = null
+    private var repeatSection: PracticeSection? = null
 
     /** Zeitpunkte (ms), an denen geübte Noten beginnen. Der Wartemodus hält dort an. */
     private var checkpoints = LongArray(0)
@@ -108,6 +108,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun applySettings(settings: AppSettings) {
+        val previous = _state.value
+        if (previous.practiceHands != settings.practiceHands || previous.waitMode != settings.waitMode) {
+            if (practiceRun != null || previous.practiceResult != null) restart()
+        }
         _state.update {
             it.copy(
                 tempoPercent = settings.tempoPercent,
@@ -229,7 +233,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         val heldAfter = current.pressedKeys + event.midi
         val song = current.song
-        if (song == null) {
+        if (song == null || (!current.waitMode && !current.playing)) {
             _state.update { it.copy(pressedKeys = heldAfter) }
             return
         }
@@ -244,7 +248,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val match = if (current.waitMode) {
             song.notes.firstOrNull { it.id in current.waitingForIds && it.midi == event.midi }?.id
         } else {
-            findNearestNote(song, current.positionMs, event.midi, current.practiceHands, current.hitNoteIds)
+            practiceRun?.record(event.midi, current.positionMs, current.tempoPercent)
         }
         if (match != null) {
             _state.update {
@@ -303,26 +307,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun findNearestNote(
-        song: Song,
-        positionMs: Double,
-        midi: Int,
-        hands: PracticeHands,
-        alreadyHit: Set<Int>,
-    ): Int? {
-        var best: Int? = null
-        var bestDistance = HIT_WINDOW_MS
-        for (note in song.notes) {
-            if (note.midi != midi || note.id in alreadyHit || !hands.includes(note.hand)) continue
-            val distance = abs(note.startMs - positionMs)
-            if (distance <= bestDistance) {
-                best = note.id
-                bestDistance = distance
-            }
-        }
-        return best
-    }
-
     /** Öffnet eine Datei und legt sie zusätzlich in der Bibliothek ab. */
     fun loadSong(uri: Uri) {
         val name = LibraryNames.cleanFileName(displayName(uri))
@@ -370,7 +354,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
             result.map { it.first }
                 .onSuccess { song ->
-                    pause()
+                    restart()
                     refreshCheckpoints(song, _state.value.practiceHands)
                     consumedMs = -1L
                     resetSoundTo(song, 0.0)
@@ -399,10 +383,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun play() {
         val song = _state.value.song ?: return
-        if (_state.value.positionMs >= song.durationMs) {
-            _state.update { it.copy(positionMs = 0.0) }
-            consumedMs = -1L
-            resetSoundTo(song, 0.0)
+        if (_state.value.positionMs >= (repeatSection?.endMs ?: song.durationMs)) restart()
+        val current = _state.value
+        if (!current.waitMode && practiceRun == null) {
+            val range = repeatSection ?: PracticeSection(current.positionMs.toLong(), song.durationMs)
+            practiceRun = PracticeRun(song.notes.filter { current.practiceHands.includes(it.hand) }, range)
+            _state.update { it.copy(practiceResult = null) }
         }
         _state.update { it.copy(playing = true) }
         clockJob?.cancel()
@@ -427,18 +413,36 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun restart() {
         pause()
+        practiceRun = null
+        repeatSection = null
         val song = _state.value.song
         consumedMs = -1L
         resetSoundTo(song, 0.0)
         _state.update {
             it.copy(
                 positionMs = 0.0,
+                practiceResult = null,
+                wrongKeys = emptySet(),
                 hitNoteIds = emptySet(),
                 waitingForIds = emptySet(),
                 correctCount = 0,
                 wrongCount = 0,
             )
         }
+    }
+
+    fun dismissPracticeResult() {
+        _state.update { it.copy(practiceResult = null) }
+    }
+
+    fun repeatPracticeSection() {
+        val section = _state.value.practiceResult?.sectionToRepeat ?: return
+        restart()
+        repeatSection = section
+        val start = section.startMs.toDouble()
+        resetSoundTo(_state.value.song, start)
+        _state.update { it.copy(positionMs = start) }
+        play()
     }
 
     /**
@@ -546,9 +550,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        if (next >= song.durationMs) {
+        val end = repeatSection?.endMs ?: song.durationMs
+        if (next >= end) {
             pause()
-            _state.update { it.copy(positionMs = song.durationMs.toDouble()) }
+            _state.update { it.copy(positionMs = end.toDouble(), practiceResult = practiceRun?.result()) }
+            practiceRun = null
         } else {
             _state.update { it.copy(positionMs = next) }
             updateSongSound(song, next, current)
@@ -591,7 +597,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun resetSoundTo(song: Song?, positionMs: Double) {
         stopSongSound()
-        nextSoundIndex = song?.notes?.indexOfFirst { it.startMs > positionMs }
+        nextSoundIndex = song?.notes?.indexOfFirst { it.startMs >= positionMs }
             ?.takeIf { it >= 0 }
             ?: (song?.notes?.size ?: 0)
     }

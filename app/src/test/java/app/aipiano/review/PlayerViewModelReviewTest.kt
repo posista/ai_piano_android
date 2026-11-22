@@ -4,10 +4,12 @@ import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.aipiano.midi.Hand
 import app.aipiano.settings.AppSettings
 import app.aipiano.settings.InputSourceType
 import app.aipiano.settings.PracticeHands
 import app.aipiano.settings.SettingsRepository
+import app.aipiano.ui.NoteTiming
 import app.aipiano.ui.PlayerViewModel
 import java.time.Duration
 import kotlinx.coroutines.runBlocking
@@ -226,6 +228,50 @@ class PlayerViewModelReviewTest {
         vm.tap(64)
         assertEquals(1, vm.state.value.correctCount)
         assertEquals(0, vm.state.value.wrongCount)
+    }
+
+    @Test
+    fun playbackRatesTimingForSelectedHandAndRepeatsOnlyRecommendedSection() {
+        val vm = createVm(base.copy(waitMode = false, practiceHands = PracticeHands.RIGHT, tempoPercent = 50))
+        val song = vm.state.value.song!!
+        val right = song.notes.filter { it.hand == Hand.RIGHT }
+        vm.play()
+        vm.tap(right[0].midi)
+        advance(800) // Position 400 ms: 200 ms echte Spielzeit zu früh
+        vm.tap(right[1].midi)
+        advance(1408) // Position 1104 ms: 208 ms echte Spielzeit zu spät
+        vm.tap(right[2].midi)
+        advance(song.durationMs * 2)
+
+        val result = vm.state.value.practiceResult!!
+        assertEquals(right.map { it.id }.toSet(), result.timingByNoteId.keys)
+        assertEquals(NoteTiming.ON_TIME, result.timingByNoteId[right[0].id])
+        assertEquals(NoteTiming.EARLY, result.timingByNoteId[right[1].id])
+        assertEquals(NoteTiming.LATE, result.timingByNoteId[right[2].id])
+        assertEquals(NoteTiming.MISSED, result.timingByNoteId[right[3].id])
+        assertEquals(3, vm.state.value.correctCount)
+
+        val section = result.sectionToRepeat!!
+        assertTrue(section.startMs > 0)
+        vm.repeatPracticeSection()
+        assertEquals(section.startMs.toDouble(), vm.state.value.positionMs, 0.0)
+        assertEquals(PracticeHands.RIGHT, vm.state.value.practiceHands)
+        assertEquals(50, vm.state.value.tempoPercent)
+        assertEquals(0, vm.state.value.correctCount)
+        assertEquals(0, vm.state.value.wrongCount)
+        advance((section.endMs - section.startMs) * 2 + 16)
+        val repeated = vm.state.value
+        assertFalse(repeated.playing)
+        assertEquals(section.endMs.toDouble(), repeated.positionMs, 0.0)
+        assertEquals(
+            right.filter { it.startMs in section.startMs until section.endMs }.map { it.id }.toSet(),
+            repeated.practiceResult!!.timingByNoteId.keys,
+        )
+        assertTrue(repeated.practiceResult.timingByNoteId.values.all { it == NoteTiming.MISSED })
+        vm.play()
+        assertEquals(0.0, vm.state.value.positionMs, 0.0)
+        assertTrue(vm.state.value.hitNoteIds.isEmpty())
+        vm.pause()
     }
 
     /** Übungsmodus "nur links": das Stück wartet nur auf linke Töne, rechte Töne laufen mit. */
