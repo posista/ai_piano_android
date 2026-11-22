@@ -508,7 +508,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun onAppStopped() {
         pause()
-        if (activeType == InputSourceType.MICROPHONE) micSource.stop()
+        if (activeType == InputSourceType.MICROPHONE) {
+            micSource.stop()
+            heldBeforeCheckpoint = emptySet()
+            _state.update { it.copy(pressedKeys = emptySet()) }
+        }
         updateSynth(false)
     }
 

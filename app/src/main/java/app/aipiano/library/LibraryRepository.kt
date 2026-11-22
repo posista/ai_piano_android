@@ -3,6 +3,7 @@ package app.aipiano.library
 import android.content.Context
 import android.util.AtomicFile
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,44 +29,44 @@ class LibraryRepository(context: Context) {
     private val dir = File(context.filesDir, "library").apply { mkdirs() }
     private val index = AtomicFile(File(dir, "index.json"))
 
-    @Synchronized
-    fun list(): List<LibraryEntry> = readAll().sortedByDescending { it.addedAt }
+    fun list(): List<LibraryEntry> = synchronized(storageLock) {
+        readAll().sortedByDescending { it.addedAt }
+    }
 
-    @Synchronized
-    fun addFile(title: String, midi: ByteArray): LibraryEntry =
+    fun addFile(title: String, midi: ByteArray): LibraryEntry = synchronized(storageLock) {
         add(LibraryEntry(newId(), title, Source.FILE, null, hasMidi = true, addedAt = now()), midi)
+    }
 
     /** Ergebnis einer Umwandlung aus einer Audio- oder Videodatei. */
-    @Synchronized
-    fun addConverted(title: String, midi: ByteArray): LibraryEntry =
+    fun addConverted(title: String, midi: ByteArray): LibraryEntry = synchronized(storageLock) {
         add(LibraryEntry(newId(), title, Source.CONVERTED, null, hasMidi = true, addedAt = now()), midi)
+    }
 
     /** Ergebnis der Notenerkennung aus einem PDF oder Bild. */
-    @Synchronized
-    fun addScore(title: String, midi: ByteArray): LibraryEntry =
+    fun addScore(title: String, midi: ByteArray): LibraryEntry = synchronized(storageLock) {
         add(LibraryEntry(newId(), title, Source.SCORE, null, hasMidi = true, addedAt = now()), midi)
+    }
 
-    @Synchronized
-    fun addYouTube(title: String, url: String): LibraryEntry =
+    fun addYouTube(title: String, url: String): LibraryEntry = synchronized(storageLock) {
         add(LibraryEntry(newId(), title, Source.YOUTUBE, url, hasMidi = false, addedAt = now()), null)
+    }
 
     /** Ordnet einem Eintrag (z. B. einem YouTube-Link) eine MIDI-Datei zu. */
-    @Synchronized
-    fun attachMidi(id: String, midi: ByteArray): Boolean {
+    fun attachMidi(id: String, midi: ByteArray): Boolean = synchronized(storageLock) {
         val all = readAll()
         val position = all.indexOfFirst { it.id == id }
-        if (position < 0) return false
+        if (position < 0) return@synchronized false
         File(dir, "$id.mid").writeBytes(midi)
         all[position] = all[position].copy(hasMidi = true)
         writeAll(all)
-        return true
+        true
     }
 
-    @Synchronized
-    fun readMidi(id: String): ByteArray? = File(dir, "$id.mid").takeIf { it.exists() }?.readBytes()
+    fun readMidi(id: String): ByteArray? = synchronized(storageLock) {
+        File(dir, "$id.mid").takeIf { it.exists() }?.readBytes()
+    }
 
-    @Synchronized
-    fun delete(id: String) {
+    fun delete(id: String) = synchronized(storageLock) {
         File(dir, "$id.mid").delete()
         writeAll(readAll().filterNot { it.id == id })
     }
@@ -83,8 +84,12 @@ class LibraryRepository(context: Context) {
     }
 
     private fun readAll(): MutableList<LibraryEntry> {
-        if (!index.exists()) return mutableListOf()
-        val array = JSONArray(index.readFully().decodeToString())
+        val text = try {
+            index.readFully().decodeToString()
+        } catch (_: FileNotFoundException) {
+            return mutableListOf()
+        }
+        val array = JSONArray(text)
         return MutableList(array.length()) { i -> array.getJSONObject(i).toEntry() }
     }
 
@@ -121,4 +126,9 @@ class LibraryRepository(context: Context) {
     private fun newId(): String = UUID.randomUUID().toString()
 
     private fun now(): Long = System.currentTimeMillis()
+
+    private companion object {
+        // Player und Bibliothek verwenden verschiedene Repository-Instanzen für dieselben Dateien.
+        val storageLock = Any()
+    }
 }
