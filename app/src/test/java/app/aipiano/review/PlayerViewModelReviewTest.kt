@@ -264,6 +264,21 @@ class PlayerViewModelReviewTest {
     }
 
     @Test
+    fun oneAttackMatchesOnlyTheNearestOfTwoNotesInsideTheTimingWindow() {
+        val vm = createVm(base.copy(waitMode = false, practiceHands = PracticeHands.RIGHT))
+        val twoNotes = vm.state.value.song!!.notes.filter { it.hand == Hand.RIGHT }.take(2)
+        assertEquals(twoNotes[0].midi, twoNotes[1].midi)
+        vm.play()
+        advance(240)
+        vm.tap(twoNotes[0].midi)
+        assertEquals(setOf(twoNotes[0].id), vm.state.value.hitNoteIds)
+        advance(vm.state.value.song!!.durationMs)
+        val timings = vm.state.value.practiceResult!!.timingByNoteId
+        assertEquals(NoteTiming.LATE, timings[twoNotes[0].id])
+        assertEquals(NoteTiming.MISSED, timings[twoNotes[1].id])
+    }
+
+    @Test
     fun playbackRatesTimingForSelectedHandAndRepeatsOnlyRecommendedSection() {
         val vm = createVm(base.copy(waitMode = false, practiceHands = PracticeHands.RIGHT, tempoPercent = 50))
         val song = vm.state.value.song!!
