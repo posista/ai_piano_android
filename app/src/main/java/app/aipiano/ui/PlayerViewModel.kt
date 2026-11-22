@@ -121,6 +121,9 @@ class PlayerViewModel internal constructor(
         val previous = _state.value
         val modeChanged = previous.waitMode != settings.waitMode || previous.stepMode != settings.stepMode
         val handsChanged = previous.practiceHands != settings.practiceHands
+        if (!modeChanged && !handsChanged && previous.tempoPercent != settings.tempoPercent) {
+            practiceRun?.changeTempo(SystemClock.uptimeMillis(), settings.tempoPercent)
+        }
         _state.update {
             it.copy(
                 tempoPercent = settings.tempoPercent,
@@ -269,7 +272,7 @@ class PlayerViewModel internal constructor(
         }
         val heldAfter = current.pressedKeys + event.midi
         val song = current.song
-        if (song == null || (!current.waitMode && !current.playing)) {
+        if (song == null || (!current.waitMode && practiceRun?.accepts(event.timestampMs) != true)) {
             _state.update { it.copy(pressedKeys = heldAfter) }
             return
         }
@@ -284,7 +287,7 @@ class PlayerViewModel internal constructor(
         val match = if (current.waitMode) {
             song.notes.firstOrNull { it.id in current.waitingForIds && it.midi == event.midi }?.id
         } else {
-            practiceRun?.record(event.midi, current.positionMs, current.tempoPercent)
+            practiceRun?.record(event.midi, event.timestampMs)
         }
         if (match != null) {
             _state.update {
@@ -414,9 +417,11 @@ class PlayerViewModel internal constructor(
             practiceRun = PracticeRun(song.notes.filter { current.practiceHands.includes(it.hand) }, range)
             _state.update { it.copy(practiceResult = null) }
         }
+        val startedAt = SystemClock.uptimeMillis()
+        practiceRun?.resume(startedAt, current.positionMs, current.tempoPercent)
         _state.update { it.copy(playing = true) }
         clockJob?.cancel()
-        advance(0.0)
+        advance(0.0, startedAt)
         if (!_state.value.playing) return
         clockJob = viewModelScope.launch {
             var last = SystemClock.uptimeMillis()
@@ -425,16 +430,24 @@ class PlayerViewModel internal constructor(
                 val now = SystemClock.uptimeMillis()
                 val deltaMs = (now - last).toDouble()
                 last = now
-                advance(deltaMs)
+                advance(deltaMs, now)
             }
         }
     }
 
     fun pause() {
+        val now = SystemClock.uptimeMillis()
+        val current = _state.value
+        val position = if (current.playing) practiceRun?.positionAt(now) else null
+        practiceRun?.pause(now)
         clockJob?.cancel()
         clockJob = null
         stopSongSound()
-        _state.update { it.copy(playing = false) }
+        _state.update {
+            it.copy(playing = false, positionMs = position?.coerceAtMost(
+                (repeatSection?.endMs ?: it.song?.durationMs ?: Long.MAX_VALUE).toDouble(),
+            ) ?: it.positionMs)
+        }
     }
 
     fun restart() {
@@ -476,7 +489,10 @@ class PlayerViewModel internal constructor(
      * erst beim Loslassen über [saveTempo]. So schreibt der Regler nicht bei jeder Bewegung.
      */
     fun setTempo(percent: Int) {
-        _state.update { it.copy(tempoPercent = percent.coerceIn(50, 150)) }
+        val tempo = percent.coerceIn(50, 150)
+        if (tempo == _state.value.tempoPercent) return
+        practiceRun?.changeTempo(SystemClock.uptimeMillis(), tempo)
+        _state.update { it.copy(tempoPercent = tempo) }
     }
 
     fun saveTempo() {
@@ -544,13 +560,13 @@ class PlayerViewModel internal constructor(
         }
     }
 
-    private fun advance(deltaMs: Double) {
+    private fun advance(deltaMs: Double, uptime: Long) {
         val current = _state.value
         val song = current.song ?: return
         // Im Wartemodus steht das Stück, bis alle Töne des aktuellen Anschlags gespielt sind
         if (current.waitingForIds.isNotEmpty()) return
 
-        val next = current.positionMs + deltaMs * current.tempoPercent / 100.0
+        val next = practiceRun?.positionAt(uptime) ?: (current.positionMs + deltaMs * current.tempoPercent / 100.0)
 
         if (current.waitMode) {
             var checkpoint = nextCheckpointAfter(consumedMs)
@@ -581,9 +597,19 @@ class PlayerViewModel internal constructor(
 
         val end = repeatSection?.endMs ?: song.durationMs
         if (next >= end) {
+            val result = practiceRun?.result()
             pause()
-            _state.update { it.copy(positionMs = end.toDouble(), practiceResult = practiceRun?.result()) }
             practiceRun = null
+            _state.update {
+                if (result == null) it.copy(positionMs = end.toDouble())
+                else {
+                    val hits = result.timingByNoteId.filterValues { timing -> timing != NoteTiming.MISSED }.keys
+                    it.copy(
+                        positionMs = end.toDouble(), practiceResult = result, hitNoteIds = hits,
+                        correctCount = hits.size, wrongCount = result.unmatchedAttacks,
+                    )
+                }
+            }
         } else {
             _state.update { it.copy(positionMs = next) }
             updateSongSound(song, next, current)

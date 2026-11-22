@@ -1,5 +1,7 @@
 package app.aipiano.input
 
+import android.os.SystemClock
+
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -25,7 +27,7 @@ class VirtualKeyboardInputSource : NoteInputSource {
                 midi = midi,
                 velocity = if (down) 100 else 0,
                 isOn = down,
-                timestampMs = System.currentTimeMillis(),
+                timestampMs = SystemClock.uptimeMillis(),
             ),
         )
     }

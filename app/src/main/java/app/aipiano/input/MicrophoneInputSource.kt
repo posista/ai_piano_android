@@ -1,5 +1,7 @@
 package app.aipiano.input
 
+import android.os.SystemClock
+
 import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -169,7 +171,7 @@ class MicrophoneInputSource(private val sensitivity: () -> Float) : NoteInputSou
 
     private fun emit(midi: Int, velocity: Int, isOn: Boolean) {
         _events.tryEmit(
-            NoteEvent(midi = midi, velocity = velocity, isOn = isOn, timestampMs = System.currentTimeMillis()),
+            NoteEvent(midi = midi, velocity = velocity, isOn = isOn, timestampMs = SystemClock.uptimeMillis()),
         )
     }
 

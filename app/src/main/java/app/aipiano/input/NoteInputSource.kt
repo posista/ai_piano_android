@@ -12,6 +12,7 @@ data object InputDisconnected : InputEvent
  * @param midi MIDI-Notennummer (60 = C4)
  * @param velocity Anschlagstärke 0..127 (bei Mikrofon geschätzt)
  * @param isOn true = Taste gedrückt, false = losgelassen
+ * @param timestampMs Zeitpunkt der Erfassung auf der monotonen Android-Uhr (uptimeMillis).
  */
 data class NoteEvent(
     val midi: Int,
