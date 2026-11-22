@@ -2,6 +2,7 @@ package app.aipiano.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -91,6 +92,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var checkpoints = LongArray(0)
     /** Letzter Haltepunkt, der bereits behandelt wurde (-1 = noch keiner). */
     private var consumedMs = -1L
+    private var heldBeforeCheckpoint = emptySet<Int>()
     /** Index der nächsten Note des Stücks, die klingen kann (Noten sind nach Startzeit sortiert). */
     private var nextSoundIndex = 0
     /** Noten des Stücks, die gerade vom Synthesizer klingen. */
@@ -176,6 +178,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         activeSource?.stop()
         sourceJobs.forEach { it.cancel() }
         sourceJobs.clear()
+        heldBeforeCheckpoint = emptySet()
+        _state.update { it.copy(pressedKeys = emptySet()) }
         activeType = type
 
         val source = when (type) {
@@ -211,12 +215,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun handleNote(event: NoteEvent) {
+        if (event.isOn && event.midi in _state.value.pressedKeys) return
+
         // Gespielte Taste sofort hörbar machen, unabhängig von der Auswertung
         val soundKey = "user-${event.midi}"
         if (event.isOn) synth.noteOn(soundKey, event.midi, event.velocity) else synth.noteOff(soundKey)
 
         val current = _state.value
         if (!event.isOn) {
+            heldBeforeCheckpoint -= event.midi
             _state.update { it.copy(pressedKeys = it.pressedKeys - event.midi) }
             return
         }
@@ -234,7 +241,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val match = findNearestNote(song, current.positionMs, event.midi, current.practiceHands, current.hitNoteIds)
+        val match = if (current.waitMode) {
+            song.notes.firstOrNull { it.id in current.waitingForIds && it.midi == event.midi }?.id
+        } else {
+            findNearestNote(song, current.positionMs, event.midi, current.practiceHands, current.hitNoteIds)
+        }
         if (match != null) {
             _state.update {
                 it.copy(
@@ -260,13 +271,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             flashWrong(midi, heldAfter)
             return
         }
-        if (heldAfter.containsAll(pendingKeys)) {
+        if ((heldAfter - heldBeforeCheckpoint).containsAll(pendingKeys)) {
+            val hits = pending.distinctBy { it.midi }.map { it.id }.toSet()
+            // Bei überlappenden Stimmen mit gleicher Tonhöhe ist ein weiterer Anschlag nötig.
+            heldBeforeCheckpoint = heldAfter
             _state.update {
                 it.copy(
-                    hitNoteIds = it.hitNoteIds + current.waitingForIds,
-                    waitingForIds = emptySet(),
+                    hitNoteIds = it.hitNoteIds + hits,
+                    waitingForIds = it.waitingForIds - hits,
                     pressedKeys = heldAfter,
-                    correctCount = it.correctCount + pending.size,
+                    correctCount = it.correctCount + hits.size,
                 )
             }
         } else {
@@ -393,11 +407,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(playing = true) }
         clockJob?.cancel()
         clockJob = viewModelScope.launch {
-            var last = System.nanoTime()
+            var last = SystemClock.uptimeMillis()
             while (isActive) {
                 delay(FRAME_MS)
-                val now = System.nanoTime()
-                val deltaMs = (now - last) / 1_000_000.0
+                val now = SystemClock.uptimeMillis()
+                val deltaMs = (now - last).toDouble()
                 last = now
                 advance(deltaMs)
             }
@@ -523,16 +537,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     it.startMs == checkpoint && current.practiceHands.includes(it.hand) && it.id !in current.hitNoteIds
                 }
                 val pendingIds = notes.map { it.id }.toSet()
-                // Strikter Akkord: Sind alle Töne schon gehalten, bevor das Stück hält, zählt das sofort
-                val strict = current.chordsTogether && current.inputSource != InputSourceType.MICROPHONE
-                val alreadyHeld = strict && notes.isNotEmpty() && notes.all { it.midi in current.pressedKeys }
+                heldBeforeCheckpoint = current.pressedKeys
                 _state.update {
-                    it.copy(
-                        positionMs = checkpoint.toDouble(),
-                        waitingForIds = if (alreadyHeld) emptySet() else pendingIds,
-                        hitNoteIds = if (alreadyHeld) it.hitNoteIds + pendingIds else it.hitNoteIds,
-                        correctCount = if (alreadyHeld) it.correctCount + pendingIds.size else it.correctCount,
-                    )
+                    it.copy(positionMs = checkpoint.toDouble(), waitingForIds = pendingIds)
                 }
                 updateSongSound(song, checkpoint.toDouble(), current)
                 return

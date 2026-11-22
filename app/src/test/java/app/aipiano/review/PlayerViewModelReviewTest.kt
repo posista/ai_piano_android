@@ -44,17 +44,8 @@ class PlayerViewModelReviewTest {
         fail("Zustand nicht erreicht: $what")
     }
 
-    /**
-     * Lässt Zeit in 16-ms-Schritten vergehen. Der ViewModel misst mit System.nanoTime() (echte Uhr),
-     * daher wird zusätzlich real gewartet; idleFor treibt die delay()-Aufrufe im Main-Looper an.
-     */
     private fun advance(ms: Long) {
-        var t = 0L
-        while (t < ms) {
-            Thread.sleep(16)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
-            t += 16
-        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
     }
 
     private fun createVm(settings: AppSettings): PlayerViewModel {
@@ -129,6 +120,30 @@ class PlayerViewModelReviewTest {
         advance(200)
         assertTrue("läuft nicht weiter", vm.state.value.positionMs > waitingAt)
         assertEquals(keys.size, vm.state.value.correctCount)
+    }
+
+    @Test
+    fun heldKeyCannotCountForRepeatedNoteOrNextChord() {
+        for (hands in listOf(PracticeHands.RIGHT, PracticeHands.BOTH)) {
+            val vm = createVm(base.copy(chordsTogether = true, practiceHands = hands))
+            vm.play()
+            vm.advanceUntilWaiting()
+            val first = vm.waitingKeys()
+            first.forEach { vm.onVirtualKey(it, true); idle() }
+            assertEquals(first.size, vm.state.value.correctCount)
+            assertTrue(vm.waitingKeys().isEmpty())
+
+            vm.advanceUntilWaiting()
+            assertEquals(setOf(64), vm.waitingKeys())
+            vm.onVirtualKey(64, true); idle()
+            assertEquals(first.size, vm.state.value.correctCount)
+            assertEquals(setOf(64), vm.waitingKeys())
+            vm.onVirtualKey(64, false); idle()
+            vm.tap(64)
+            assertEquals(first.size + 1, vm.state.value.correctCount)
+            assertTrue(vm.waitingKeys().isEmpty())
+            vm.pause()
+        }
     }
 
     @Test
