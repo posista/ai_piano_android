@@ -15,6 +15,10 @@ class MidiParserTest {
             0x83.toByte(), 0x60, 0x80.toByte(), 60, 0, // Note-Aus nach 480 Ticks
             0x00, 0xFF.toByte(), 0x2F, 0x00,   // Spurende
         )
+        return midi(track)
+    }
+
+    private fun midi(track: ByteArray): ByteArray {
         val header = byteArrayOf(
             'M'.code.toByte(), 'T'.code.toByte(), 'h'.code.toByte(), 'd'.code.toByte(),
             0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0.toByte(),
@@ -35,7 +39,23 @@ class MidiParserTest {
         assertEquals(60, note.midi)
         assertEquals(0L, note.startMs)
         assertEquals(500L, note.endMs)  // 480 Ticks bei 120 BPM = 500 ms
+        assertTrue(song.measures.isEmpty())
         assertEquals(Hand.RIGHT, note.hand) // einzelne Spur: Töne ab C4 (60) gehören zur rechten Hand
+    }
+
+    @Test
+    fun explicitThreeQuarterMeterUsesTickBoundariesAcrossTempoChange() {
+        val track = byteArrayOf(
+            0, -1, 0x58, 4, 3, 2, 24, 8, // 3/4 ab Tick 0
+            0, -112, 60, 100,
+            -125, 0x60, -128, 60, 0, // Tick 480
+            -121, 0x40, -1, 0x51, 3, 0x0F, 0x42, 0x40, // Tick 1440, 60 BPM
+            0, -112, 62, 100,
+            -121, 0x40, -128, 62, 0, // Tick 2400
+            0, -1, 0x2F, 0,
+        )
+        val song = MidiParser.parse(midi(track), "3-4.mid")
+        assertEquals(listOf(Measure(1, 0, 1500), Measure(2, 1500, 3500)), song.measures)
     }
 
     @Test

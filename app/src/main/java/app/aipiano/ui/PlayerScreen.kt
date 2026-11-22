@@ -169,8 +169,10 @@ fun PlayerScreen(
                             "Ausgelassen ${counts[NoteTiming.MISSED] ?: 0}",
                     )
                     if (section != null) {
-                        Text("Die meisten Fehler lagen bei ${formatSectionTime(section.startMs)}–" +
-                            "${formatSectionTime(section.endMs)}.")
+                        val from = formatSectionTime(section.startMs)
+                        val to = formatSectionTime(section.endMs)
+                        Text(section.measureNumber?.let { "Die meisten Fehler lagen in Takt $it ($from–$to)." }
+                            ?: "Die meisten Fehler lagen bei $from–$to.")
                     }
                 }
             },

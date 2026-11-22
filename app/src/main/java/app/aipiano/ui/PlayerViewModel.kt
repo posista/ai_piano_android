@@ -414,7 +414,7 @@ class PlayerViewModel internal constructor(
         val current = _state.value
         if (!current.waitMode && practiceRun == null) {
             val range = repeatSection ?: PracticeSection(current.positionMs.toLong(), song.durationMs)
-            practiceRun = PracticeRun(song.notes.filter { current.practiceHands.includes(it.hand) }, range)
+            practiceRun = PracticeRun(song.notes.filter { current.practiceHands.includes(it.hand) }, range, song.measures)
             _state.update { it.copy(practiceResult = null) }
         }
         val startedAt = SystemClock.uptimeMillis()

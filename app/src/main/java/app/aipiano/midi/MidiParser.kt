@@ -25,10 +25,13 @@ object MidiParser {
         val track: Int,
     )
 
+    private data class TimeSignature(val tick: Long, val beats: Int, val denominatorPower: Int)
+
     private class RawTrack(
         val name: String?,
         val notes: List<RawNote>,
         val tempos: List<Pair<Long, Int>>,
+        val signatures: List<TimeSignature>,
     )
 
     /**
@@ -50,7 +53,7 @@ object MidiParser {
         }
         val headerLength = reader.u32()
         require(headerLength >= 6) { "Ungültiger MIDI-Header." }
-        reader.u16() // Format: für die Auswertung unerheblich, alle Spuren werden gelesen
+        val format = reader.u16()
         val trackCount = reader.u16()
         val division = reader.u16()
         reader.skip(headerLength - 6)
@@ -107,7 +110,50 @@ object MidiParser {
             tracks = trackInfos,
             lowestKey = built.minOf { it.midi },
             highestKey = built.maxOf { it.midi },
+            measures = if (format in 0..1) buildMeasures(tracks, division, tempoMap) else emptyList(),
         )
+    }
+
+    private fun buildMeasures(tracks: List<RawTrack>, ppq: Int, tempoMap: TempoMap): List<Measure> {
+        val signatures = tracks.flatMap { it.signatures }.distinct().sortedBy { it.tick }
+        // Eine explizite, widerspruchsfreie Taktart ab Tick 0 ist Voraussetzung.
+        if (signatures.firstOrNull()?.tick != 0L || signatures.zipWithNext().any { (a, b) -> a.tick == b.tick }) {
+            return emptyList()
+        }
+        val lengths = signatures.map { signature ->
+            val ticks = 4L * ppq * signature.beats
+            if (signature.beats == 0 || signature.denominatorPower !in 0..7) return emptyList()
+            val denominator = 1 shl signature.denominatorPower
+            if (ticks % denominator != 0L) return emptyList()
+            ticks / denominator
+        }
+        val notes = tracks.flatMap { it.notes }
+        val starts = notes.map { it.startTick }.distinct().sorted()
+        val endTick = notes.maxOf { it.endTick }
+        var noteIndex = 0
+        var firstNumber = 1L
+        return buildList {
+            for ((index, signature) in signatures.withIndex()) {
+                val startTick = signature.tick
+                if (startTick >= endTick) break
+                val nextSignature = signatures.getOrNull(index + 1)?.tick ?: endTick
+                val regionEnd = minOf(nextSignature, endTick)
+                val length = lengths[index]
+                var previousBar = -1L
+                while (noteIndex < starts.size && starts[noteIndex] < regionEnd) {
+                    val bar = (starts[noteIndex++] - startTick) / length
+                    if (bar == previousBar) continue
+                    previousBar = bar
+                    val start = startTick + bar * length
+                    val end = minOf(start + length, regionEnd)
+                    val startMs = Math.round(tempoMap.toMs(start))
+                    val endMs = Math.round(tempoMap.toMs(end))
+                    if (endMs <= startMs) return emptyList()
+                    add(Measure(firstNumber + bar, startMs, endMs))
+                }
+                firstNumber += (regionEnd - startTick - 1) / length + 1
+            }
+        }
     }
 
     /** Ordnet jeder Note eine Hand zu (siehe Klassenkommentar). */
@@ -135,6 +181,7 @@ object MidiParser {
         var trackName: String? = null
         val tempos = ArrayList<Pair<Long, Int>>()
         val notes = ArrayList<RawNote>()
+        val signatures = ArrayList<TimeSignature>()
         // Offene Noten je (Kanal, Tonhöhe), FIFO-Reihenfolge: Startzeit und Anschlagstärke
         val open = HashMap<Int, ArrayDeque<Pair<Long, Int>>>()
 
@@ -179,6 +226,11 @@ object MidiParser {
                                 (b[2].toInt() and 0xFF)
                             tempos += tick to microseconds
                         }
+                        0x58 -> if (length == 4 && dataStart <= end - 4) {
+                            signatures += TimeSignature(tick, reader.u8(), reader.u8())
+                        } else {
+                            signatures += TimeSignature(tick, 0, 0)
+                        }
                         0x2F -> endOfTrack = true
                     }
                     reader.pos = dataStart + length
@@ -207,7 +259,7 @@ object MidiParser {
             }
         }
         reader.pos = end
-        return RawTrack(trackName, notes, tempos)
+        return RawTrack(trackName, notes, tempos, signatures)
     }
 
     /** Rechnet Ticks in Millisekunden um und berücksichtigt alle Tempo-Änderungen. */

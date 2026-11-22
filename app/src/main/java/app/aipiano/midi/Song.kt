@@ -24,6 +24,9 @@ data class TrackInfo(
     val noteCount: Int,
 )
 
+/** Nummer und Zeitgrenzen eines Takts mit mindestens einem Notenanfang. */
+data class Measure(val number: Long, val startMs: Long, val endMs: Long)
+
 /** Ein importiertes Musikstück. [notes] ist nach Startzeit sortiert. */
 data class Song(
     val name: String,
@@ -32,4 +35,5 @@ data class Song(
     val tracks: List<TrackInfo>,
     val lowestKey: Int,
     val highestKey: Int,
+    val measures: List<Measure> = emptyList(),
 )

@@ -1,5 +1,6 @@
 package app.aipiano.ui
 
+import app.aipiano.midi.Measure
 import app.aipiano.midi.SongNote
 import kotlin.math.abs
 
@@ -9,7 +10,7 @@ private const val ON_TIME_WINDOW_MS = 100
 enum class NoteTiming { ON_TIME, EARLY, LATE, MISSED }
 
 /** Start inklusive, Ende exklusiv, jeweils in der Zeitachse des Stücks. */
-data class PracticeSection(val startMs: Long, val endMs: Long)
+data class PracticeSection(val startMs: Long, val endMs: Long, val measureNumber: Long? = null)
 
 data class PracticeResult(
     val timingByNoteId: Map<Int, NoteTiming>,
@@ -20,6 +21,7 @@ data class PracticeResult(
 internal class PracticeRun(
     notes: List<SongNote>,
     private val range: PracticeSection,
+    private val measures: List<Measure> = emptyList(),
 ) {
     private data class Anchor(val uptime: Long, val elapsed: Double, val position: Double, val rate: Double) {
         fun positionAt(uptimeMs: Long): Double = position + (uptimeMs - uptime) * rate
@@ -99,10 +101,38 @@ internal class PracticeRun(
         }
 
         val errors = expected.filter { timings[it.id] != NoteTiming.ON_TIME }
-        val start = errors.groupingBy { it.startMs / 4000 * 4000 }.eachCount()
-            .maxByOrNull { it.value }?.key
-        val section = start?.let { PracticeSection(maxOf(it, range.startMs), minOf(it + 4000, range.endMs)) }
-        return PracticeResult(timings, section, attacks.size - matched)
+        return PracticeResult(timings, recommend(errors), attacks.size - matched)
+    }
+
+    private fun recommend(errors: List<SongNote>): PracticeSection? {
+        if (errors.isEmpty()) return null
+        val byMeasure = errors.map { note ->
+            val index = measures.binarySearchBy(note.startMs) { it.startMs }
+            val measure = measures.getOrNull(if (index >= 0) index else -index - 2)
+                ?.takeIf { note.startMs < it.endMs }
+            measure ?: return recommendByTime(errors)
+        }
+        val measure = byMeasure.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
+        val start = maxOf(range.startMs, measure.startMs)
+        val end = minOf(range.endMs, measure.endMs)
+        val number = measure.number.takeIf { start == measure.startMs && end == measure.endMs }
+        return PracticeSection(start, end, number)
+    }
+
+    private fun recommendByTime(errors: List<SongNote>): PracticeSection {
+        val starts = mutableListOf(expected.first().startMs)
+        for (note in expected) {
+            if (note.startMs >= starts.last() + 4000) starts += note.startMs
+        }
+        val counts = errors.groupingBy { note ->
+            val index = starts.binarySearch(note.startMs)
+            if (index >= 0) index else -index - 2
+        }.eachCount()
+        val index = counts.maxByOrNull { it.value }!!.key
+        val start = starts[index]
+        val nextStart = starts.getOrElse(index + 1) { range.endMs }
+        val lastNoteEnd = expected.asSequence().filter { it.startMs in start until nextStart }.maxOf { it.endMs }
+        return PracticeSection(start, minOf(nextStart, maxOf(start + 4000, lastNoteEnd)))
     }
 
     private data class Match(
@@ -120,7 +150,9 @@ internal class PracticeRun(
         val prefixes = arrayOfNulls<Match>(expected.size + 1)
         fun better(candidate: Match, current: Match?): Boolean =
             current == null || candidate.count > current.count ||
-                (candidate.count == current.count && candidate.error < current.error)
+                (candidate.count == current.count &&
+                    (candidate.error < current.error ||
+                        (candidate.error == current.error && candidate.noteIndex < current.noteIndex)))
 
         fun bestBefore(endExclusive: Int): Match? {
             var result: Match? = null
