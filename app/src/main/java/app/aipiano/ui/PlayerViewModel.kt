@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.aipiano.audio.NoteSynth
 import app.aipiano.audio.hasRecordAudioPermission
+import app.aipiano.input.InputDisconnected
 import app.aipiano.input.MicrophoneInputSource
 import app.aipiano.input.MidiUsbInputSource
 import app.aipiano.input.NoteEvent
@@ -78,11 +79,14 @@ internal fun Song.hasPracticeChords(hands: PracticeHands, section: PracticeSecti
  * Hält das geladene Stück, die Wiedergabeposition, den Wartemodus, die Tonausgabe und die
  * Auswertung der Eingabe. Die UI beobachtet nur [state] (MVVM).
  */
-class PlayerViewModel(application: Application) : AndroidViewModel(application) {
+class PlayerViewModel internal constructor(
+    application: Application,
+    private val usbSource: NoteInputSource,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, MidiUsbInputSource(application))
 
     private val settingsRepository = SettingsRepository(application)
     private val libraryRepository = LibraryRepository(application)
-    private val usbSource = MidiUsbInputSource(application)
     private val virtualSource = VirtualKeyboardInputSource()
     private val micSource = MicrophoneInputSource { _state.value.micSensitivity }
     private val synth = NoteSynth()
@@ -115,9 +119,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun applySettings(settings: AppSettings) {
         val previous = _state.value
-        if (previous.practiceHands != settings.practiceHands || previous.waitMode != settings.waitMode) {
-            if (practiceRun != null || previous.practiceResult != null) restart()
-        }
+        val modeChanged = previous.waitMode != settings.waitMode || previous.stepMode != settings.stepMode
+        val handsChanged = previous.practiceHands != settings.practiceHands
         _state.update {
             it.copy(
                 tempoPercent = settings.tempoPercent,
@@ -132,6 +135,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         refreshCheckpoints(_state.value.song, settings.practiceHands)
+
+        if (modeChanged || (handsChanged && !settings.waitMode)) {
+            practiceRun = null
+            repeatSection = null
+            consumedMs = -1L
+            _state.update {
+                it.copy(
+                    waitingForIds = emptySet(),
+                    hitNoteIds = emptySet(),
+                    correctCount = 0,
+                    wrongCount = 0,
+                    wrongKeys = emptySet(),
+                    practiceResult = null,
+                )
+            }
+            if (previous.playing) play()
+        }
 
         // Wartet das Stück auf Noten, die nach einem Handwechsel nicht mehr geübt werden, gibt es sie frei.
         val song = _state.value.song
@@ -188,8 +208,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         activeSource?.stop()
         sourceJobs.forEach { it.cancel() }
         sourceJobs.clear()
-        heldBeforeCheckpoint = emptySet()
-        _state.update { it.copy(pressedKeys = emptySet()) }
+        releaseInputKeys()
         activeType = type
 
         val source = when (type) {
@@ -215,13 +234,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             source.status.collect { text -> _state.update { it.copy(inputStatus = text) } }
         }
         sourceJobs += viewModelScope.launch {
-            source.events.collect { handleNote(it) }
+            source.events.collect { event ->
+                when (event) {
+                    InputDisconnected -> releaseInputKeys()
+                    is NoteEvent -> handleNote(event)
+                }
+            }
         }
     }
 
     /** Wird von der Bildschirmtastatur aufgerufen (nur wirksam, wenn diese Quelle aktiv ist). */
     fun onVirtualKey(midi: Int, down: Boolean) {
         if (activeType == InputSourceType.VIRTUAL) virtualSource.press(midi, down)
+    }
+
+    private fun releaseInputKeys() {
+        _state.value.pressedKeys.forEach { synth.noteOff("user-$it") }
+        heldBeforeCheckpoint = emptySet()
+        _state.update { it.copy(pressedKeys = emptySet()) }
     }
 
     private fun handleNote(event: NoteEvent) {
@@ -500,8 +530,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         pause()
         if (activeType == InputSourceType.MICROPHONE) {
             micSource.stop()
-            heldBeforeCheckpoint = emptySet()
-            _state.update { it.copy(pressedKeys = emptySet()) }
+            releaseInputKeys()
         }
         updateSynth(false)
     }

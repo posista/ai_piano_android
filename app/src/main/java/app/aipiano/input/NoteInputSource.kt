@@ -1,7 +1,11 @@
 package app.aipiano.input
 
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+
+sealed interface InputEvent
+
+data object InputDisconnected : InputEvent
 
 /**
  * Ein Noten-Ereignis einer beliebigen Eingabequelle.
@@ -14,7 +18,7 @@ data class NoteEvent(
     val velocity: Int,
     val isOn: Boolean,
     val timestampMs: Long,
-)
+) : InputEvent
 
 /**
  * Gemeinsame Schnittstelle für alle Eingabequellen (USB-MIDI, Mikrofon, Bildschirmtasten).
@@ -22,7 +26,7 @@ data class NoteEvent(
  */
 interface NoteInputSource {
     /** Alle Noten-Ereignisse, solange die Quelle aktiv ist. */
-    val events: SharedFlow<NoteEvent>
+    val events: Flow<InputEvent>
 
     /** Kurze Statusmeldung für die Anzeige (z. B. "USB-MIDI verbunden: ..."). */
     val status: StateFlow<String>

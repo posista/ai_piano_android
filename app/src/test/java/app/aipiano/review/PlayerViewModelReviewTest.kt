@@ -2,6 +2,11 @@ package app.aipiano.review
 
 import android.app.Application
 import android.os.Looper
+import android.os.SystemClock
+import app.aipiano.input.InputDisconnected
+import app.aipiano.input.InputEvent
+import app.aipiano.input.NoteEvent
+import app.aipiano.input.NoteInputSource
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.aipiano.library.LibraryRepository
@@ -16,6 +21,8 @@ import app.aipiano.ui.NoteTiming
 import app.aipiano.ui.PlayerViewModel
 import java.time.Duration
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,9 +60,9 @@ class PlayerViewModelReviewTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
     }
 
-    private fun createVm(settings: AppSettings): PlayerViewModel {
+    private fun createVm(settings: AppSettings, usb: NoteInputSource? = null): PlayerViewModel {
         runBlocking { SettingsRepository(app).save(settings) }
-        val vm = PlayerViewModel(app)
+        val vm = if (usb == null) PlayerViewModel(app) else PlayerViewModel(app, usb)
         settle("Einstellungen übernommen") {
             val s = vm.state.value
             s.inputSource == settings.inputSource && s.waitMode == settings.waitMode &&
@@ -235,6 +242,49 @@ class PlayerViewModelReviewTest {
                 "wartet weiter auf rechte Hand ${vm.waitingKeys()}",
             vm.state.value.waitingForIds.isEmpty(),
         )
+    }
+
+    @Test
+    fun leavingWaitStartsScoringAtCurrentPosition() {
+        val vm = createVm(base.copy(practiceHands = PracticeHands.RIGHT))
+        vm.play()
+        vm.tap(64)
+        vm.advanceUntilWaiting()
+        assertEquals(500.0, vm.state.value.positionMs, 0.0)
+        runBlocking { SettingsRepository(app).save(base.copy(waitMode = false, practiceHands = PracticeHands.RIGHT)) }
+        settle("Abspielmodus") { !vm.state.value.waitMode }
+        assertTrue(vm.state.value.waitingForIds.isEmpty())
+        vm.tap(64)
+        advance(vm.state.value.song!!.durationMs)
+        val right = vm.state.value.song!!.notes.filter { it.hand == Hand.RIGHT }
+        val result = vm.state.value.practiceResult!!
+        assertFalse(right[0].id in result.timingByNoteId)
+        assertEquals(NoteTiming.ON_TIME, result.timingByNoteId[right[1].id])
+    }
+
+    @Test
+    fun usbDisconnectReleasesHeldKeyAndNextAttackCounts() {
+        val usb = object : NoteInputSource {
+            override val events = MutableSharedFlow<InputEvent>(extraBufferCapacity = 8)
+            override val status = MutableStateFlow("Test-Keyboard")
+            override fun start() = Unit
+            override fun stop() = Unit
+        }
+        val vm = createVm(base.copy(
+            inputSource = InputSourceType.USB_MIDI, practiceHands = PracticeHands.RIGHT, chordsTogether = true,
+        ), usb)
+        settle("USB-Eingabe") { vm.state.value.inputStatus == "Test-Keyboard" }
+        vm.play()
+        fun send(event: InputEvent) { assertTrue(usb.events.tryEmit(event)); idle() }
+        send(NoteEvent(64, 100, true, SystemClock.uptimeMillis()))
+        vm.advanceUntilWaiting()
+        assertEquals(1, vm.state.value.correctCount)
+        send(InputDisconnected)
+        assertTrue(vm.state.value.pressedKeys.isEmpty())
+        send(NoteEvent(64, 100, true, SystemClock.uptimeMillis()))
+        assertEquals(2, vm.state.value.correctCount)
+        assertTrue(vm.state.value.waitingForIds.isEmpty())
+        vm.pause()
     }
 
     @Test
