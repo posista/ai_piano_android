@@ -5,19 +5,25 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.aipiano.library.LibraryRepository
 import app.aipiano.library.Source
+import app.aipiano.midi.MidiParser
+import app.aipiano.score.BinaryImage
+import app.aipiano.score.ScoreImporter
+import app.aipiano.score.ScoreReader
+import app.aipiano.transcribe.MidiWriter
+import app.aipiano.ui.ImportPreview
 import app.aipiano.ui.LibraryViewModel
 import app.aipiano.ui.PlayerViewModel
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -60,34 +66,31 @@ class LibraryImportReviewTest {
     }
 
     @Test
-    fun pdfReportsActualPagesAndCancelLeavesNoEntryOrMidi() {
-        val file = File(app.cacheDir, "partitur.pdf")
-        val pdf = PdfDocument()
-        try {
-            repeat(13) { index ->
-                val page = pdf.startPage(PdfDocument.PageInfo.Builder(800, 320, index + 1).create())
-                scorePage(page.canvas)
-                pdf.finishPage(page)
-            }
-            file.outputStream().use(pdf::writeTo)
-        } finally {
-            pdf.close()
+    fun pdfPageLimitReports12Of13WithOneSkipped() {
+        // Robolectric kann Androids nativen PdfRenderer nicht ausführen. Die gerenderte Seite
+        // wird als Testbild geliefert; Auswahl, Notenerkennung und Meldung laufen mit Produktivcode.
+        val width = 800
+        val height = 320
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        scorePage(Canvas(bitmap))
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        bitmap.recycle()
+        val page = BinaryImage(width, height, BooleanArray(pixels.size) { pixels[it] == Color.BLACK })
+        val processed = mutableListOf<Int>()
+        val loaded = ScoreImporter.loadPdfPages(13) { index ->
+            processed += index
+            page
         }
-
-        val repository = LibraryRepository(app)
-        val before = repository.list()
-        val files = midiFiles()
-        val vm = LibraryViewModel(app)
-        vm.importScore(Uri.fromFile(file))
-        settle { !vm.importBusy.value }
-        val pending = requireNotNull(vm.preview.value) { vm.message.value.orEmpty() }
+        val notes = ScoreReader.read(loaded.pages)
+        val midi = MidiWriter.write(notes, "Partitur")
+        val pending = ImportPreview(
+            "partitur.pdf", MidiParser.parse(midi, "Partitur"), Source.SCORE,
+            loaded.pages.size, loaded.pdfPageCount, midi,
+        )
+        assertEquals((0 until 12).toList(), processed)
         assertEquals("12 von 13 Seiten verarbeitet · 1 ausgelassen", pending.pageSummary)
-        assertEquals("partitur.pdf", pending.fileName)
-        assertTrue(pending.song.notes.any { it.midi == 64 })
-        vm.cancelImport()
-        assertNull(vm.preview.value)
-        assertEquals(before, repository.list())
-        assertEquals(files, midiFiles())
+        assertEquals(List(12) { 64 }, pending.song.notes.map { it.midi })
     }
 
     @Test
@@ -107,10 +110,13 @@ class LibraryImportReviewTest {
         assertEquals(listOf(64), preview.song.notes.map { it.midi })
         assertEquals(before, repo.list().map { it.id }.toSet())
 
+        vm.togglePreview()
+        assertTrue(vm.previewPlaying.value)
         vm.confirmImport()
         vm.confirmImport()
         settle { !vm.importBusy.value }
         assertNull(vm.preview.value)
+        assertTrue(!vm.previewPlaying.value)
         val saved = repo.list().single { it.id !in before }
         assertEquals(Source.SCORE, saved.source)
         val player = PlayerViewModel(app)
@@ -131,7 +137,10 @@ class LibraryImportReviewTest {
         val preview = requireNotNull(vm.preview.value) { vm.message.value.orEmpty() }
         assertEquals("a4.wav", preview.fileName)
         assertTrue(preview.song.notes.any { it.midi == 69 })
+        assertEquals(before, repository.list())
         vm.cancelImport()
+        assertNull(vm.preview.value)
+        assertEquals(files, midiFiles())
 
         vm.convertAudio(Uri.fromFile(wave("stille.wav", 0.0)))
         settle { !vm.importBusy.value }
@@ -154,7 +163,13 @@ class LibraryImportReviewTest {
         bytes.put("RIFF".toByteArray()).putInt(36 + size).put("WAVEfmt ".toByteArray())
         bytes.putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
         bytes.put("data".toByteArray()).putInt(size)
-        repeat(rate) { bytes.putShort((14_000 * sin(2 * PI * frequency * it / rate)).toInt().toShort()) }
+        repeat(rate) {
+            val time = it.toDouble() / rate
+            val phase = 2 * PI * frequency * time
+            val envelope = minOf(1.0, time / 0.01) * exp(-time * 0.8)
+            val tone = sin(phase) + 0.5 * sin(2 * phase) + 0.33 * sin(3 * phase) + 0.25 * sin(4 * phase)
+            bytes.putShort((6_500 * envelope * tone).toInt().toShort())
+        }
         return File(app.cacheDir, name).apply { writeBytes(bytes.array()) }
     }
 }

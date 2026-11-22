@@ -31,18 +31,15 @@ object ScoreImporter {
         descriptor.use {
             val renderer = PdfRenderer(it)
             try {
-                val pages = ArrayList<BinaryImage>()
-                for (index in 0 until minOf(renderer.pageCount, MAX_PAGES)) {
+                return loadPdfPages(renderer.pageCount) { index ->
                     val page = renderer.openPage(index)
                     try {
-                        val scale = TARGET_WIDTH.toFloat() / page.width
-                        val width = TARGET_WIDTH
-                        val height = (page.height * scale).toInt()
-                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        val height = (page.height * TARGET_WIDTH.toFloat() / page.width).toInt()
+                        val bitmap = Bitmap.createBitmap(TARGET_WIDTH, height, Bitmap.Config.ARGB_8888)
                         try {
                             bitmap.eraseColor(0xFFFFFFFF.toInt())
                             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            pages += toBinary(bitmap)
+                            toBinary(bitmap)
                         } finally {
                             bitmap.recycle()
                         }
@@ -50,12 +47,14 @@ object ScoreImporter {
                         page.close()
                     }
                 }
-                return LoadedScore(pages, renderer.pageCount)
             } finally {
                 renderer.close()
             }
         }
     }
+
+    internal fun loadPdfPages(pageCount: Int, renderPage: (Int) -> BinaryImage): LoadedScore =
+        LoadedScore(List(minOf(pageCount, MAX_PAGES), renderPage), pageCount)
 
     private fun loadImage(context: Context, uri: Uri): BinaryImage {
         val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }

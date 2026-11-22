@@ -1,6 +1,7 @@
 package app.aipiano.review
 
 import android.app.Application
+import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -36,6 +37,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -92,6 +94,18 @@ class UiReviewTest {
         compose.onRoot().captureRoboImage("build/review/settings_360dp.png")
     }
 
+    private fun settle(condition: () -> Boolean) {
+        repeat(500) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) {
+                compose.waitForIdle()
+                return
+            }
+            Thread.sleep(10)
+        }
+        error("Einstellungen oder Stück wurden nicht geladen")
+    }
+
     @Test
     fun microphoneChordNoticeOffersInputSelectionAndSkipsSingleNotes() {
         val app = ApplicationProvider.getApplicationContext<Application>()
@@ -107,7 +121,7 @@ class UiReviewTest {
             }
         }
         compose.runOnIdle { vm.loadSample() }
-        compose.waitUntil(5_000) {
+        settle {
             vm.state.value.song != null && vm.state.value.inputSource == InputSourceType.MICROPHONE
         }
         compose.onNodeWithText("Abspielen").performClick()
@@ -117,14 +131,14 @@ class UiReviewTest {
         compose.runOnIdle { assertTrue(openedInput) }
 
         runBlocking { settings.save(microphone.copy(practiceHands = PracticeHands.RIGHT)) }
-        compose.waitUntil(5_000) { vm.state.value.practiceHands == PracticeHands.RIGHT }
+        settle { vm.state.value.practiceHands == PracticeHands.RIGHT }
         compose.onNodeWithText("Abspielen").performClick()
         compose.onNodeWithText("Akkorde mit Mikrofon").assertDoesNotExist()
         assertTrue(vm.state.value.playing)
         compose.runOnIdle { vm.pause() }
 
         runBlocking { settings.save(microphone.copy(inputSource = InputSourceType.USB_MIDI)) }
-        compose.waitUntil(5_000) { vm.state.value.inputSource == InputSourceType.USB_MIDI }
+        settle { vm.state.value.inputSource == InputSourceType.USB_MIDI }
         compose.onNodeWithText("Abspielen").performClick()
         compose.onNodeWithText("Akkorde mit Mikrofon").assertDoesNotExist()
         assertTrue(vm.state.value.playing)
