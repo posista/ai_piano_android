@@ -68,9 +68,9 @@ data class PlayerUiState(
     val practiceResult: PracticeResult? = null,
 )
 
-internal fun Song.hasPracticeChords(hands: PracticeHands): Boolean =
+internal fun Song.hasPracticeChords(hands: PracticeHands, section: PracticeSection? = null): Boolean =
     notes.asSequence()
-        .filter { hands.includes(it.hand) }
+        .filter { hands.includes(it.hand) && (section == null || it.startMs in section.startMs until section.endMs) }
         .groupBy { it.startMs }
         .values.any { notesAtStart -> notesAtStart.distinctBy { it.midi }.size > 1 }
 
@@ -362,20 +362,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 .onSuccess { song ->
                     restart()
                     refreshCheckpoints(song, _state.value.practiceHands)
-                    consumedMs = -1L
                     resetSoundTo(song, 0.0)
-                    _state.update {
-                        it.copy(
-                            song = song,
-                            positionMs = 0.0,
-                            error = null,
-                            hitNoteIds = emptySet(),
-                            waitingForIds = emptySet(),
-                            wrongKeys = emptySet(),
-                            correctCount = 0,
-                            wrongCount = 0,
-                        )
-                    }
+                    _state.update { it.copy(song = song, error = null) }
                 }
                 .onFailure { error ->
                     _state.update { it.copy(error = error.message ?: "Die Datei konnte nicht geladen werden.") }
@@ -398,6 +386,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         _state.update { it.copy(playing = true) }
         clockJob?.cancel()
+        advance(0.0)
+        if (!_state.value.playing) return
         clockJob = viewModelScope.launch {
             var last = SystemClock.uptimeMillis()
             while (isActive) {

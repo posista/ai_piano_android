@@ -41,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +49,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.aipiano.settings.InputSourceType
@@ -118,13 +118,18 @@ fun PlayerScreen(
         song?.hasPracticeChords(state.practiceHands) == true
     }
     var afterMicNotice by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val startWithNotice: (() -> Unit) -> Unit = { action ->
-        if (state.inputSource == InputSourceType.MICROPHONE && hasChords) afterMicNotice = action
-        else action()
+    val startWithNotice: (PracticeSection?, () -> Unit) -> Unit = { section, action ->
+        if (state.inputSource == InputSourceType.MICROPHONE &&
+            hasChords && (section == null || song?.hasPracticeChords(state.practiceHands, section) == true)
+        ) {
+            afterMicNotice = action
+        } else {
+            action()
+        }
     }
     val togglePlayback = {
         if (state.playing) viewModel.pause()
-        else startWithNotice(viewModel::play)
+        else startWithNotice(null, viewModel::play)
     }
 
     afterMicNotice?.let { start ->
@@ -143,7 +148,6 @@ fun PlayerScreen(
             dismissButton = {
                 TextButton(onClick = {
                     afterMicNotice = null
-                    viewModel.dismissPracticeResult()
                     onOpenSettings()
                 }) { Text("Eingabe auswählen") }
             },
@@ -172,7 +176,7 @@ fun PlayerScreen(
             },
             confirmButton = {
                 if (section != null) {
-                    TextButton(onClick = { startWithNotice(viewModel::repeatPracticeSection) }) { Text("Abschnitt wiederholen") }
+                    TextButton(onClick = { startWithNotice(section, viewModel::repeatPracticeSection) }) { Text("Abschnitt wiederholen") }
                 } else {
                     TextButton(onClick = viewModel::dismissPracticeResult) { Text("Schließen") }
                 }

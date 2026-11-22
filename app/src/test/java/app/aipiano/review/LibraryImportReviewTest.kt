@@ -62,13 +62,16 @@ class LibraryImportReviewTest {
     @Test
     fun pdfReportsActualPagesAndCancelLeavesNoEntryOrMidi() {
         val file = File(app.cacheDir, "partitur.pdf")
-        PdfDocument().use { pdf ->
+        val pdf = PdfDocument()
+        try {
             repeat(13) { index ->
                 val page = pdf.startPage(PdfDocument.PageInfo.Builder(800, 320, index + 1).create())
                 scorePage(page.canvas)
                 pdf.finishPage(page)
             }
             file.outputStream().use(pdf::writeTo)
+        } finally {
+            pdf.close()
         }
 
         val repository = LibraryRepository(app)
