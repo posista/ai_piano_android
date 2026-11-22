@@ -111,7 +111,43 @@ fun PlayerScreen(
         }
     }
 
-    state.practiceResult?.let { result ->
+    val hasChords = remember(song, state.practiceHands) {
+        song?.hasPracticeChords(state.practiceHands) == true
+    }
+    var afterMicNotice by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val startWithNotice: (() -> Unit) -> Unit = { action ->
+        if (state.inputSource == InputSourceType.MICROPHONE && hasChords) afterMicNotice = action
+        else action()
+    }
+    val togglePlayback = {
+        if (state.playing) viewModel.pause()
+        else startWithNotice(viewModel::play)
+    }
+
+    afterMicNotice?.let { start ->
+        AlertDialog(
+            onDismissRequest = { afterMicNotice = null },
+            title = { Text("Akkorde mit Mikrofon") },
+            text = {
+                Text("Das Mikrofon wertet die Töne einzeln. Wähle USB-MIDI, um Akkorde gleichzeitig zu üben.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    afterMicNotice = null
+                    start()
+                }) { Text("Einzeln üben") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    afterMicNotice = null
+                    viewModel.dismissPracticeResult()
+                    onOpenSettings()
+                }) { Text("Eingabe auswählen") }
+            },
+        )
+    }
+
+    state.practiceResult?.takeIf { afterMicNotice == null }?.let { result ->
         val counts = result.timingByNoteId.values.groupingBy { it }.eachCount()
         val section = result.sectionToRepeat
         AlertDialog(
@@ -133,7 +169,7 @@ fun PlayerScreen(
             },
             confirmButton = {
                 if (section != null) {
-                    TextButton(onClick = viewModel::repeatPracticeSection) { Text("Abschnitt wiederholen") }
+                    TextButton(onClick = { startWithNotice(viewModel::repeatPracticeSection) }) { Text("Abschnitt wiederholen") }
                 } else {
                     TextButton(onClick = viewModel::dismissPracticeResult) { Text("Schließen") }
                 }
@@ -169,7 +205,7 @@ fun PlayerScreen(
                 CompactButton(
                     text = if (state.playing) "Pause" else "Abspielen",
                     primary = true,
-                    onClick = viewModel::togglePlay,
+                    onClick = togglePlayback,
                     enabled = song != null,
                 )
                 CompactButton(text = "Verlassen", onClick = { fullscreen = false })
@@ -193,7 +229,7 @@ fun PlayerScreen(
             CompactButton(
                 text = if (state.playing) "Pause" else "Abspielen",
                 primary = true,
-                onClick = viewModel::togglePlay,
+                onClick = togglePlayback,
                 enabled = song != null,
             )
             CompactButton(text = "Neustart", onClick = viewModel::restart, enabled = song != null)

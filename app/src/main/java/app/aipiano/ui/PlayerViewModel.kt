@@ -68,6 +68,12 @@ data class PlayerUiState(
     val practiceResult: PracticeResult? = null,
 )
 
+internal fun Song.hasPracticeChords(hands: PracticeHands): Boolean =
+    notes.asSequence()
+        .filter { hands.includes(it.hand) }
+        .groupBy { it.startMs }
+        .values.any { notesAtStart -> notesAtStart.distinctBy { it.midi }.size > 1 }
+
 /**
  * Hält das geladene Stück, die Wiedergabeposition, den Wartemodus, die Tonausgabe und die
  * Auswertung der Eingabe. Die UI beobachtet nur [state] (MVVM).
