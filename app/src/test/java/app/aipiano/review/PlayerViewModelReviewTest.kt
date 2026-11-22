@@ -4,11 +4,14 @@ import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.aipiano.library.LibraryRepository
 import app.aipiano.midi.Hand
 import app.aipiano.settings.AppSettings
 import app.aipiano.settings.InputSourceType
 import app.aipiano.settings.PracticeHands
 import app.aipiano.settings.SettingsRepository
+import app.aipiano.transcribe.DetectedNote
+import app.aipiano.transcribe.MidiWriter
 import app.aipiano.ui.NoteTiming
 import app.aipiano.ui.PlayerViewModel
 import java.time.Duration
@@ -125,7 +128,7 @@ class PlayerViewModelReviewTest {
     }
 
     @Test
-    fun heldKeyCannotCountForRepeatedNoteOrNextChord() {
+    fun heldKeyCannotCountForRepeatedNote() {
         for (hands in listOf(PracticeHands.RIGHT, PracticeHands.BOTH)) {
             val vm = createVm(base.copy(chordsTogether = true, practiceHands = hands))
             vm.play()
@@ -146,6 +149,36 @@ class PlayerViewModelReviewTest {
             assertTrue(vm.waitingKeys().isEmpty())
             vm.pause()
         }
+    }
+
+    @Test
+    fun consecutiveChordsRequireAnotherAttackOnTheirSharedKey() {
+        val vm = createVm(base.copy(chordsTogether = true))
+        val notes = listOf(
+            DetectedNote(60, 0.0, 0.5, 90), DetectedNote(64, 0.0, 0.5, 90),
+            DetectedNote(60, 0.5, 1.0, 90), DetectedNote(67, 0.5, 1.0, 90),
+        )
+        val example = LibraryRepository(app).addFile("Akkordfolge", MidiWriter.write(notes, "Akkordfolge"))
+        vm.loadLibraryEntry(example.id)
+        settle("Akkordfolge geladen") { vm.state.value.song?.name == "Akkordfolge" }
+        vm.play()
+        vm.advanceUntilWaiting()
+        vm.onVirtualKey(60, true); idle()
+        vm.onVirtualKey(64, true); idle()
+        assertEquals(2, vm.state.value.correctCount)
+
+        vm.advanceUntilWaiting()
+        vm.onVirtualKey(67, true); idle()
+        assertEquals(setOf(60, 67), vm.waitingKeys())
+        assertEquals(2, vm.state.value.correctCount)
+        vm.tap(70)
+        assertEquals(2, vm.state.value.correctCount)
+        vm.tap(60) // Ein doppeltes Note-On kann einen gehaltenen Ton nicht erneut zählen.
+        assertEquals(2, vm.state.value.correctCount)
+        vm.onVirtualKey(60, true); idle()
+        assertTrue(vm.waitingKeys().isEmpty())
+        assertEquals(4, vm.state.value.correctCount)
+        vm.pause()
     }
 
     @Test

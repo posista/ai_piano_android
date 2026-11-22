@@ -1,5 +1,6 @@
 package app.aipiano.review
 
+import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -11,17 +12,27 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.aipiano.settings.AppSettings
+import app.aipiano.settings.InputSourceType
+import app.aipiano.settings.PracticeHands
+import app.aipiano.settings.SettingsRepository
 import app.aipiano.ui.PianoRoll
 import app.aipiano.ui.PlayerScreen
 import app.aipiano.ui.PlayerViewModel
 import app.aipiano.ui.SettingsScreen
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -79,6 +90,45 @@ class UiReviewTest {
         }
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("build/review/settings_360dp.png")
+    }
+
+    @Test
+    fun microphoneChordNoticeOffersInputSelectionAndSkipsSingleNotes() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val settings = SettingsRepository(app)
+        val microphone = AppSettings(inputSource = InputSourceType.MICROPHONE, soundOn = false)
+        runBlocking { settings.save(microphone) }
+        lateinit var vm: PlayerViewModel
+        var openedInput = false
+        compose.setContent {
+            MaterialTheme {
+                vm = viewModel()
+                PlayerScreen(onOpenSettings = { openedInput = true }, viewModel = vm)
+            }
+        }
+        compose.runOnIdle { vm.loadSample() }
+        compose.waitUntil(5_000) {
+            vm.state.value.song != null && vm.state.value.inputSource == InputSourceType.MICROPHONE
+        }
+        compose.onNodeWithText("Abspielen").performClick()
+        compose.onNodeWithText("Akkorde mit Mikrofon").assertExists()
+        assertFalse(vm.state.value.playing)
+        compose.onNodeWithText("Eingabe auswählen").performClick()
+        compose.runOnIdle { assertTrue(openedInput) }
+
+        runBlocking { settings.save(microphone.copy(practiceHands = PracticeHands.RIGHT)) }
+        compose.waitUntil(5_000) { vm.state.value.practiceHands == PracticeHands.RIGHT }
+        compose.onNodeWithText("Abspielen").performClick()
+        compose.onNodeWithText("Akkorde mit Mikrofon").assertDoesNotExist()
+        assertTrue(vm.state.value.playing)
+        compose.runOnIdle { vm.pause() }
+
+        runBlocking { settings.save(microphone.copy(inputSource = InputSourceType.USB_MIDI)) }
+        compose.waitUntil(5_000) { vm.state.value.inputSource == InputSourceType.USB_MIDI }
+        compose.onNodeWithText("Abspielen").performClick()
+        compose.onNodeWithText("Akkorde mit Mikrofon").assertDoesNotExist()
+        assertTrue(vm.state.value.playing)
+        compose.runOnIdle { vm.pause() }
     }
 
     /** Einzelner Finger auf der Bildschirmtastatur: Kontrolle, dass die Testmethode funktioniert. */
