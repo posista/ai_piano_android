@@ -69,6 +69,7 @@ fun LibraryScreen(
     }
 
     val preview by viewModel.preview.collectAsStateWithLifecycle()
+    val canCancelRecognition by viewModel.canCancelRecognition.collectAsStateWithLifecycle()
     val importBusy by viewModel.importBusy.collectAsStateWithLifecycle()
     val previewPlaying by viewModel.previewPlaying.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -155,6 +156,9 @@ fun LibraryScreen(
             style = MaterialTheme.typography.bodySmall,
         )
 
+        if (canCancelRecognition) {
+            OutlinedButton(onClick = viewModel::cancelRecognition) { Text("Erkennung abbrechen") }
+        }
         message?.let {
             Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
         }

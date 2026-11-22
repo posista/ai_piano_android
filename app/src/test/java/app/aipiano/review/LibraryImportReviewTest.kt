@@ -127,6 +127,26 @@ class LibraryImportReviewTest {
     }
 
     @Test
+    fun cancellingRecognitionDiscardsResultAndAllowsRetry() {
+        val recording = Uri.fromFile(wave("abbruch.wav", 440.0))
+        val vm = LibraryViewModel(app)
+        val before = LibraryRepository(app).list()
+        val files = midiFiles()
+        vm.convertAudio(recording)
+        assertTrue(vm.canCancelRecognition.value)
+        vm.cancelRecognition()
+        settle { !vm.importBusy.value }
+        assertNull(vm.preview.value)
+        assertEquals("Erkennung abgebrochen.", vm.message.value)
+        assertEquals(before, LibraryRepository(app).list())
+        assertEquals(files, midiFiles())
+
+        vm.convertAudio(recording)
+        settle { !vm.importBusy.value }
+        assertEquals("abbruch.wav", vm.preview.value?.fileName)
+    }
+
+    @Test
     fun wavShowsRecognizedPitchAndFailedRecognitionCannotBeSaved() {
         val vm = LibraryViewModel(app)
         val repository = LibraryRepository(app)

@@ -5,6 +5,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import java.io.ByteArrayOutputStream
 import java.nio.ByteOrder
 
 /**
@@ -20,23 +21,33 @@ object AudioDecoder {
     private const val PCM_FLOAT = 4
     private const val TIMEOUT_US = 10_000L
 
-    fun decode(context: Context, uri: Uri): Decoded {
+    fun decode(context: Context, uri: Uri, checkCancelled: () -> Unit = {}): Decoded {
+        checkCancelled()
         val header = ByteArray(12)
         val read = context.contentResolver.openInputStream(uri)?.use { it.read(header) } ?: -1
         if (read == header.size && String(header, 0, 4, Charsets.US_ASCII) == "RIFF") {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: error("Datei nicht lesbar")
-            val wav = WavReader.read(bytes)
+            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                val output = ByteArrayOutputStream()
+                val chunk = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    checkCancelled()
+                    val count = input.read(chunk)
+                    if (count < 0) break
+                    output.write(chunk, 0, count)
+                }
+                output.toByteArray()
+            } ?: error("Datei nicht lesbar")
+            val wav = WavReader.read(bytes, checkCancelled)
             return Decoded(wav.samples, wav.sampleRate)
         }
-        return decodeCompressed(context, uri)
+        return decodeCompressed(context, uri, checkCancelled)
     }
 
-    private fun decodeCompressed(context: Context, uri: Uri): Decoded {
+    private fun decodeCompressed(context: Context, uri: Uri, checkCancelled: () -> Unit): Decoded {
         val extractor = MediaExtractor()
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { extractor.setDataSource(it.fileDescriptor) }
-            ?: error("Datei nicht lesbar")
         try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { extractor.setDataSource(it.fileDescriptor) }
+                ?: error("Datei nicht lesbar")
             var track = -1
             var format: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
@@ -51,58 +62,61 @@ object AudioDecoder {
             extractor.selectTrack(track)
 
             val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-            codec.configure(format, null, null, 0)
-            codec.start()
+            try {
+                codec.configure(format, null, null, 0)
+                codec.start()
 
-            var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            var pcmFloat = false
-            val sink = FloatSink()
-            val info = MediaCodec.BufferInfo()
-            var inputDone = false
-            var outputDone = false
+                var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                var pcmFloat = false
+                val sink = FloatSink()
+                val info = MediaCodec.BufferInfo()
+                var inputDone = false
+                var outputDone = false
 
-            while (!outputDone) {
-                if (!inputDone) {
-                    val index = codec.dequeueInputBuffer(TIMEOUT_US)
-                    if (index >= 0) {
-                        val buffer = codec.getInputBuffer(index)!!
-                        val size = extractor.readSampleData(buffer, 0)
-                        if (size < 0) {
-                            codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
-                            extractor.advance()
+                while (!outputDone) {
+                    checkCancelled()
+                    if (!inputDone) {
+                        val index = codec.dequeueInputBuffer(TIMEOUT_US)
+                        if (index >= 0) {
+                            val buffer = codec.getInputBuffer(index)!!
+                            val size = extractor.readSampleData(buffer, 0)
+                            if (size < 0) {
+                                codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+
+                    val outIndex = codec.dequeueOutputBuffer(info, TIMEOUT_US)
+                    when {
+                        outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val out = codec.outputFormat
+                            sampleRate = out.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            channels = out.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            pcmFloat = out.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
+                                out.getInteger(MediaFormat.KEY_PCM_ENCODING) == PCM_FLOAT
+                        }
+                        outIndex >= 0 -> {
+                            if (info.size > 0) {
+                                val buffer = codec.getOutputBuffer(outIndex)!!
+                                buffer.position(info.offset)
+                                buffer.limit(info.offset + info.size)
+                                buffer.order(ByteOrder.LITTLE_ENDIAN)
+                                mixToMono(buffer, channels, pcmFloat, sink)
+                            }
+                            codec.releaseOutputBuffer(outIndex, false)
+                            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
                         }
                     }
                 }
-
-                val outIndex = codec.dequeueOutputBuffer(info, TIMEOUT_US)
-                when {
-                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val out = codec.outputFormat
-                        sampleRate = out.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        channels = out.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        pcmFloat = out.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
-                            out.getInteger(MediaFormat.KEY_PCM_ENCODING) == PCM_FLOAT
-                    }
-                    outIndex >= 0 -> {
-                        if (info.size > 0) {
-                            val buffer = codec.getOutputBuffer(outIndex)!!
-                            buffer.position(info.offset)
-                            buffer.limit(info.offset + info.size)
-                            buffer.order(ByteOrder.LITTLE_ENDIAN)
-                            mixToMono(buffer, channels, pcmFloat, sink)
-                        }
-                        codec.releaseOutputBuffer(outIndex, false)
-                        if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
-                    }
-                }
+                return Decoded(sink.toArray(), sampleRate)
+            } finally {
+                codec.release()
             }
-            codec.stop()
-            codec.release()
-            return Decoded(sink.toArray(), sampleRate)
         } finally {
             extractor.release()
         }

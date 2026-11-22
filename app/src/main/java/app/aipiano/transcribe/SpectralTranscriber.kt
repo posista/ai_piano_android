@@ -24,8 +24,8 @@ data class DetectedNote(val midi: Int, val startSec: Double, val endSec: Double,
  */
 class SpectralTranscriber {
 
-    fun transcribe(input: FloatArray, inputRate: Int): List<DetectedNote> {
-        val samples = resample(input, inputRate, TARGET_RATE)
+    fun transcribe(input: FloatArray, inputRate: Int, checkCancelled: () -> Unit = {}): List<DetectedNote> {
+        val samples = resample(input, inputRate, TARGET_RATE, checkCancelled)
         if (samples.size < FRAME) return emptyList()
 
         val frames = 1 + (samples.size - FRAME) / HOP
@@ -42,6 +42,7 @@ class SpectralTranscriber {
         val magnitude = DoubleArray(FRAME / 2)
 
         for (f in 0 until frames) {
+            checkCancelled()
             val start = f * HOP
             var energy = 0.0
             for (i in 0 until FRAME) {
@@ -75,6 +76,7 @@ class SpectralTranscriber {
         // Taste klingt in einem Fenster, wenn sie über der Schwelle liegt und lokal das Maximum ist
         val active = Array(frames) { BooleanArray(pitchCount) }
         for (f in 0 until frames) {
+            checkCancelled()
             if (level[f] < SILENCE_RMS) continue
             for (p in 0 until pitchCount) {
                 val s = salience[f][p]
@@ -89,6 +91,7 @@ class SpectralTranscriber {
             var runStart = -1
             var gap = 0
             for (f in 0..frames) {
+                if (f % 1024 == 0) checkCancelled()
                 val on = f < frames && active[f][p]
                 if (on) {
                     if (runStart < 0) runStart = f
@@ -139,10 +142,11 @@ class SpectralTranscriber {
         private const val MIN_FRAMES = 3
 
         /** Lineare Neuabtastung auf die Zielrate. */
-        fun resample(input: FloatArray, from: Int, to: Int): FloatArray {
+        fun resample(input: FloatArray, from: Int, to: Int, checkCancelled: () -> Unit = {}): FloatArray {
             if (from == to || input.isEmpty()) return if (from == to) input else FloatArray(0)
             val outSize = (input.size.toLong() * to / from).toInt()
             return FloatArray(outSize) { i ->
+                if (i % 16384 == 0) checkCancelled()
                 val pos = i.toDouble() * from / to
                 val i0 = pos.toInt()
                 val frac = (pos - i0).toFloat()

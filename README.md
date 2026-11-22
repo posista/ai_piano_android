@@ -89,13 +89,16 @@ Zwei Schalter, jeweils im Hauptbildschirm (Button „Ton“) und in den Einstell
   Bei einer Akkordübung mit Mikrofon erklärt ein Hinweis vor dem Start die Einzelwertung und
   führt bei Bedarf zur Eingabeauswahl.
 - **Abspielmodus:** Das Stück läuft im eingestellten Tempo weiter, unabhängig von der Eingabe.
-  Jeder Anschlag kann der zeitlich nächsten offenen Note derselben Tonhöhe in der gewählten Hand zugeordnet werden.
+  Jeder Anschlag wird höchstens einer Note derselben Tonhöhe in der gewählten Hand zugeordnet.
+  Die Abschlussauswertung prüft überlappende Trefferfenster in zeitlicher Reihenfolge und bevorzugt
+  die Zuordnung mit den meisten Treffern. Maßgeblich ist der bei der Eingabe erfasste Zeitpunkt.
   Bis einschließlich 100 ms Abstand ist er pünktlich. Bei mehr als 100 bis einschließlich 350 ms ist
   er zu früh oder zu spät. Ohne zugeordneten Anschlag gilt die Note als ausgelassen. Die Fenster
   beziehen sich auf echte Spielzeit und gelten bei jedem Tempo.
-  Die Auswertung empfiehlt den Vier-Sekunden-Abschnitt der Stückzeit mit den meisten Timingfehlern
-  oder ausgelassenen Noten. Bei Gleichstand erscheint der frühere Abschnitt. „Abschnitt wiederholen“
-  übernimmt die Handwahl und das eingestellte Tempo.
+  Die Auswertung empfiehlt den Takt mit den meisten Timingfehlern oder ausgelassenen Noten,
+  sofern die MIDI-Datei eine eindeutige Taktart ab Stückbeginn enthält. Sonst beginnen die
+  Zeitabschnitte an Notenanfängen und umfassen ungefähr vier Sekunden. Bei Gleichstand erscheint
+  die frühere Stelle. „Abschnitt wiederholen“ übernimmt Handwahl und Tempo.
 
 Umschalten geht über den Button „Modus“ im Hauptbildschirm oder in den Einstellungen.
 Die nicht geübte Hand läuft in beiden Modi im Takt mit.
@@ -149,7 +152,8 @@ USB-C, je nach Keyboard) benötigt. Das Handy muss USB-Host/MIDI unterstützen.
 
 In der Bibliothek gibt es den Button **„Audio oder Video umwandeln“**. Ausgewählt werden kann eine
 Audio- oder Videodatei (WAV, MP3, M4A/AAC, OGG, MP4 u. a.). Die Tonspur wird gelesen, in Noten
-umgewandelt. Die Vorschau zeigt Dateiname und Notenzahl und lässt sich anhören. Nach dem
+umgewandelt. Die laufende Erkennung lässt sich abbrechen. Die Vorschau zeigt Dateiname und
+Notenzahl und lässt sich anhören. Nach dem
 Speichern lässt sich die MIDI-Datei wie jede andere
 MIDI-Datei spielen.
 
@@ -177,6 +181,13 @@ Wichtig:
   mit echten Notenköpfen (Bravura) gezeichnet und zurückgelesen. Ergebnis: etwa 74 % der Noten werden
   richtig erkannt, 85 % der erkannten Noten stimmen. Echte Partituren sind ungetestet und werden
   vermutlich schlechter erkannt.
+
+Der Gerätetest für den nativen PDF-Import erzeugt eine 13-seitige Partitur,
+prüft das Seitenlimit und verwirft die Vorschau. Mit angeschlossenem Android-Gerät ausführen:
+
+```sh
+gradle --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.aipiano.review.PdfImportDeviceTest
+```
 
 ## Modi zum Lernen
 

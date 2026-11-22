@@ -42,31 +42,38 @@ object ScoreReader {
     private class Accidental(val x: Double, val y: Double, val rightEdge: Double, val staff: Staff)
 
     /** Liest alle Seiten nacheinander. Gibt Noten in Sekunden zurück, sortiert nach Startzeit. */
-    fun read(pages: List<BinaryImage>): List<DetectedNote> {
+    fun read(pages: List<BinaryImage>, checkCancelled: () -> Unit = {}): List<DetectedNote> {
         val notes = ArrayList<DetectedNote>()
         var offsetBeats = 0.0
         for (page in pages) {
-            val (pageNotes, pageBeats) = readPage(page, offsetBeats)
+            val (pageNotes, pageBeats) = readPage(page, offsetBeats, checkCancelled)
             notes += pageNotes
             offsetBeats += pageBeats
         }
         return notes.sortedWith(compareBy<DetectedNote> { it.startSec }.thenBy { it.midi })
     }
 
-    private fun readPage(image: BinaryImage, offsetBeats: Double): Pair<List<DetectedNote>, Double> {
-        val staves = findStaves(image)
+    private fun readPage(
+        image: BinaryImage, offsetBeats: Double, checkCancelled: () -> Unit,
+    ): Pair<List<DetectedNote>, Double> {
+        checkCancelled()
+        val staves = findStaves(image, checkCancelled)
         if (staves.isEmpty()) return emptyList<DetectedNote>() to 0.0
         val systems = groupIntoSystems(staves)
 
         val cleaned = BinaryImage(image.width, image.height, image.dark.copyOf())
-        for (staff in staves) removeStaffLines(cleaned, staff)
+        for (staff in staves) {
+            checkCancelled()
+            removeStaffLines(cleaned, staff)
+        }
 
-        val (rawHeads, accidentals) = findHeads(cleaned, staves)
+        val (rawHeads, accidentals) = findHeads(cleaned, staves, checkCancelled)
         val (attached, unattached) = attachAccidentals(rawHeads, accidentals)
         val heads = applyKeySignature(attached, unattached)
         val notes = ArrayList<DetectedNote>()
         var systemStart = offsetBeats
         for (system in systems) {
+            checkCancelled()
             var systemEnd = systemStart
             for (staffIndex in system.indices) {
                 val staff = system[staffIndex]
@@ -99,11 +106,12 @@ object ScoreReader {
     }
 
     /** Sucht Gruppen von fünf Linien mit gleichem Abstand. */
-    private fun findStaves(image: BinaryImage): List<Staff> {
+    private fun findStaves(image: BinaryImage, checkCancelled: () -> Unit): List<Staff> {
         var minX = image.width
         var maxX = -1
         val rowCount = IntArray(image.height)
         for (y in 0 until image.height) {
+            if (y % 32 == 0) checkCancelled()
             for (x in 0 until image.width) {
                 if (image.dark[y * image.width + x]) {
                     rowCount[y]++
@@ -185,12 +193,15 @@ object ScoreReader {
     }
 
     /** Notenköpfe: zusammenhängende Flecken mit Kopfbreite, die im Bereich eines Notensystems liegen. */
-    private fun findHeads(image: BinaryImage, staves: List<Staff>): Pair<List<Head>, List<Accidental>> {
+    private fun findHeads(
+        image: BinaryImage, staves: List<Staff>, checkCancelled: () -> Unit,
+    ): Pair<List<Head>, List<Accidental>> {
         val visited = BooleanArray(image.dark.size)
         val heads = ArrayList<Head>()
         val accidentals = ArrayList<Accidental>()
         val stack = IntArray(image.dark.size)
         for (start in image.dark.indices) {
+            if (start % 16384 == 0) checkCancelled()
             if (!image.dark[start] || visited[start]) continue
             // Flood-Fill (4er-Nachbarschaft), iterativ
             var top = 0
@@ -198,6 +209,7 @@ object ScoreReader {
             visited[start] = true
             val pixels = ArrayList<Int>()
             while (top > 0) {
+                if (pixels.size % 16384 == 0) checkCancelled()
                 val p = stack[--top]
                 pixels += p
                 val x = p % image.width

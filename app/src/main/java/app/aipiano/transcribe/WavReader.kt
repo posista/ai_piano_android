@@ -5,7 +5,7 @@ object WavReader {
 
     class Wav(val samples: FloatArray, val sampleRate: Int)
 
-    fun read(bytes: ByteArray): Wav {
+    fun read(bytes: ByteArray, checkCancelled: () -> Unit = {}): Wav {
         require(bytes.size >= 12 && ascii(bytes, 0) == "RIFF" && ascii(bytes, 8) == "WAVE") {
             "Keine WAV-Datei"
         }
@@ -45,6 +45,7 @@ object WavReader {
         val frames = dataLength / frameBytes
         val mono = FloatArray(frames)
         for (f in 0 until frames) {
+            if (f % 16384 == 0) checkCancelled()
             var sum = 0f
             for (c in 0 until channels) {
                 val offset = dataStart + f * frameBytes + c * bytesPerSample

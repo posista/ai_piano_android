@@ -20,18 +20,22 @@ object ScoreImporter {
     private const val MAX_PAGES = 12
     private const val DARK_LEVEL = 140
 
-    fun load(context: Context, uri: Uri, mime: String?, name: String): LoadedScore {
+    fun load(
+        context: Context, uri: Uri, mime: String?, name: String, checkCancelled: () -> Unit = {},
+    ): LoadedScore {
+        checkCancelled()
         val isPdf = mime == "application/pdf" || name.endsWith(".pdf", ignoreCase = true)
-        return if (isPdf) renderPdf(context, uri) else LoadedScore(listOf(loadImage(context, uri)))
+        return if (isPdf) renderPdf(context, uri, checkCancelled) else LoadedScore(listOf(loadImage(context, uri, checkCancelled)))
     }
 
-    private fun renderPdf(context: Context, uri: Uri): LoadedScore {
+    private fun renderPdf(context: Context, uri: Uri, checkCancelled: () -> Unit): LoadedScore {
         val descriptor: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(uri, "r")
             ?: error("PDF nicht lesbar")
         descriptor.use {
             val renderer = PdfRenderer(it)
             try {
                 return loadPdfPages(renderer.pageCount) { index ->
+                    checkCancelled()
                     val page = renderer.openPage(index)
                     try {
                         val height = (page.height * TARGET_WIDTH.toFloat() / page.width).toInt()
@@ -39,7 +43,7 @@ object ScoreImporter {
                         try {
                             bitmap.eraseColor(0xFFFFFFFF.toInt())
                             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            toBinary(bitmap)
+                            toBinary(bitmap, checkCancelled)
                         } finally {
                             bitmap.recycle()
                         }
@@ -56,20 +60,24 @@ object ScoreImporter {
     internal fun loadPdfPages(pageCount: Int, renderPage: (Int) -> BinaryImage): LoadedScore =
         LoadedScore(List(minOf(pageCount, MAX_PAGES), renderPage), pageCount)
 
-    private fun loadImage(context: Context, uri: Uri): BinaryImage {
+    private fun loadImage(context: Context, uri: Uri, checkCancelled: () -> Unit): BinaryImage {
         val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
             ?: error("Bild nicht lesbar")
-        val binary = toBinary(bitmap)
-        bitmap.recycle()
-        return binary
+        return try {
+            toBinary(bitmap, checkCancelled)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
-    private fun toBinary(bitmap: Bitmap): BinaryImage {
+    private fun toBinary(bitmap: Bitmap, checkCancelled: () -> Unit): BinaryImage {
+        checkCancelled()
         val width = bitmap.width
         val height = bitmap.height
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
         val dark = BooleanArray(pixels.size) { i ->
+            if (i % 16384 == 0) checkCancelled()
             val c = pixels[i]
             val r = (c shr 16) and 0xFF
             val g = (c shr 8) and 0xFF

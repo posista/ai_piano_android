@@ -19,9 +19,12 @@ import app.aipiano.score.ScoreReader
 import app.aipiano.transcribe.AudioDecoder
 import app.aipiano.transcribe.MidiWriter
 import app.aipiano.transcribe.SpectralTranscriber
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +63,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val _previewPlaying = MutableStateFlow(false)
     val previewPlaying = _previewPlaying.asStateFlow()
     private var previewJob: Job? = null
+    private var recognitionJob: Job? = null
+    private val _canCancelRecognition = MutableStateFlow(false)
+    val canCancelRecognition = _canCancelRecognition.asStateFlow()
 
     init {
         refresh()
@@ -94,40 +100,50 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (_importBusy.value || _preview.value != null) return
         _importBusy.value = true
         _message.value = "Erkennung läuft … Das kann bei langen Dateien dauern."
-        viewModelScope.launch {
+        _canCancelRecognition.value = true
+        recognitionJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val result = withContext(Dispatchers.Default) {
-                    runCatching {
-                        val fileName = displayName(uri) ?: LibraryNames.DEFAULT_TITLE
-                        val title = LibraryNames.stripAnyExtension(LibraryNames.cleanFileName(fileName))
-                        val loaded = if (source == Source.SCORE) {
-                            val app = getApplication<Application>()
-                            ScoreImporter.load(app, uri, app.contentResolver.getType(uri), fileName)
-                        } else null
-                        val notes = if (loaded != null) {
-                            ScoreReader.read(loaded.pages)
-                        } else {
-                            val audio = AudioDecoder.decode(getApplication(), uri)
-                            SpectralTranscriber().transcribe(audio.samples, audio.sampleRate)
-                        }
-                        check(notes.isNotEmpty()) { "Es wurden keine Noten erkannt." }
-                        val midi = MidiWriter.write(notes, title)
-                        ImportPreview(
-                            fileName, MidiParser.parse(midi, title), source,
-                            loaded?.pages?.size, loaded?.pdfPageCount, midi,
-                        )
+                val pending = withContext(Dispatchers.Default) {
+                    val checkCancelled: () -> Unit = { ensureActive() }
+                    val fileName = displayName(uri) ?: LibraryNames.DEFAULT_TITLE
+                    val title = LibraryNames.stripAnyExtension(LibraryNames.cleanFileName(fileName))
+                    val loaded = if (source == Source.SCORE) {
+                        val app = getApplication<Application>()
+                        ScoreImporter.load(app, uri, app.contentResolver.getType(uri), fileName, checkCancelled)
+                    } else null
+                    val notes = if (loaded != null) {
+                        ScoreReader.read(loaded.pages, checkCancelled)
+                    } else {
+                        val audio = AudioDecoder.decode(getApplication(), uri, checkCancelled)
+                        SpectralTranscriber().transcribe(audio.samples, audio.sampleRate, checkCancelled)
                     }
+                    checkCancelled()
+                    check(notes.isNotEmpty()) { "Es wurden keine Noten erkannt." }
+                    val midi = MidiWriter.write(notes, title)
+                    ImportPreview(
+                        fileName, MidiParser.parse(midi, title), source,
+                        loaded?.pages?.size, loaded?.pdfPageCount, midi,
+                    )
                 }
-                result.onSuccess {
-                    _message.value = null
-                    _preview.value = it
-                }.onFailure {
-                    _message.value = "Erkennung fehlgeschlagen: ${it.message ?: "Datei konnte nicht gelesen werden."}"
-                }
+                _message.value = null
+                _preview.value = pending
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _message.value = "Erkennung fehlgeschlagen: ${error.message ?: "Datei konnte nicht gelesen werden."}"
             } finally {
+                _canCancelRecognition.value = false
                 _importBusy.value = false
+                recognitionJob = null
             }
         }
+    }
+
+    fun cancelRecognition() {
+        if (!_canCancelRecognition.value) return
+        _canCancelRecognition.value = false
+        _message.value = "Erkennung abgebrochen."
+        recognitionJob?.cancel()
     }
 
     fun cancelImport() {
