@@ -1,6 +1,7 @@
 package app.aipiano.library
 
 import android.content.Context
+import android.util.AtomicFile
 import java.io.File
 import java.util.UUID
 import org.json.JSONArray
@@ -25,7 +26,7 @@ enum class Source { FILE, YOUTUBE, CONVERTED, SCORE }
 class LibraryRepository(context: Context) {
 
     private val dir = File(context.filesDir, "library").apply { mkdirs() }
-    private val index = File(dir, "index.json")
+    private val index = AtomicFile(File(dir, "index.json"))
 
     @Synchronized
     fun list(): List<LibraryEntry> = readAll().sortedByDescending { it.addedAt }
@@ -70,21 +71,34 @@ class LibraryRepository(context: Context) {
     }
 
     private fun add(entry: LibraryEntry, midi: ByteArray?): LibraryEntry {
-        midi?.let { File(dir, "${entry.id}.mid").writeBytes(it) }
-        writeAll(readAll() + entry)
-        return entry
+        val file = File(dir, "${entry.id}.mid")
+        try {
+            midi?.let(file::writeBytes)
+            writeAll(readAll() + entry)
+            return entry
+        } catch (error: Exception) {
+            file.delete()
+            throw error
+        }
     }
 
     private fun readAll(): MutableList<LibraryEntry> {
         if (!index.exists()) return mutableListOf()
-        val array = JSONArray(index.readText())
+        val array = JSONArray(index.readFully().decodeToString())
         return MutableList(array.length()) { i -> array.getJSONObject(i).toEntry() }
     }
 
     private fun writeAll(entries: List<LibraryEntry>) {
         val array = JSONArray()
         entries.forEach { array.put(it.toJson()) }
-        index.writeText(array.toString())
+        val output = index.startWrite()
+        try {
+            output.write(array.toString().encodeToByteArray())
+            index.finishWrite(output)
+        } catch (error: Exception) {
+            index.failWrite(output)
+            throw error
+        }
     }
 
     private fun LibraryEntry.toJson(): JSONObject = JSONObject()

@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
  * Stimme abgeleitet. Zwei Systeme untereinander gelten als Klavierakkolade (oben Violin-, unten
  * Bassschlüssel, angenommen, nicht erkannt).
  *
- * Nicht erkannt werden: Vorzeichen (es gilt immer der natürliche Ton), Pausen, Balken (Achtel
+ * Kreuze werden heuristisch erkannt. Nicht erkannt werden: Be und Auflösungszeichen, Pausen, Balken (Achtel
  * verbunden), Verzierungen, Text, Taktarten. Dauer: gefüllt = 1 Schlag, hohl mit Hals = 2,
  * hohl ohne Hals = 4. Ein Schlag = 0,5 s (120 BPM). Pausen zwischen den Noten sind nicht erkennbar.
  */

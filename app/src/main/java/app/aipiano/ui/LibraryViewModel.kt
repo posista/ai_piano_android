@@ -2,24 +2,45 @@ package app.aipiano.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.aipiano.audio.NoteSynth
 import app.aipiano.library.LibraryEntry
 import app.aipiano.library.LibraryNames
 import app.aipiano.library.LibraryRepository
 import app.aipiano.library.YouTubeTitle
+import app.aipiano.library.Source
+import app.aipiano.midi.MidiParser
+import app.aipiano.midi.Song
 import app.aipiano.score.ScoreImporter
 import app.aipiano.score.ScoreReader
 import app.aipiano.transcribe.AudioDecoder
 import app.aipiano.transcribe.MidiWriter
 import app.aipiano.transcribe.SpectralTranscriber
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class ImportPreview(
+    val fileName: String,
+    val song: Song,
+    val source: Source,
+    val processedPages: Int? = null,
+    val totalPages: Int? = null,
+    internal val midi: ByteArray,
+) {
+    val pageSummary: String?
+        get() = totalPages?.let {
+            "$processedPages von $it Seiten verarbeitet · ${it - requireNotNull(processedPages)} ausgelassen"
+        }
+}
 
 /** Verwaltung der Bibliothek: Dateien hinzufügen, YouTube-Links anlegen, MIDI zuordnen, löschen. */
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -31,6 +52,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _preview = MutableStateFlow<ImportPreview?>(null)
+    val preview = _preview.asStateFlow()
+    private val _importBusy = MutableStateFlow(false)
+    val importBusy = _importBusy.asStateFlow()
+    private val _previewPlaying = MutableStateFlow(false)
+    val previewPlaying = _previewPlaying.asStateFlow()
+    private var previewJob: Job? = null
 
     init {
         refresh()
@@ -57,60 +86,114 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /**
-     * Wandelt eine Audio- oder Videodatei in eine MIDI-Datei um und legt sie in der Bibliothek ab.
-     * Die Umwandlung läuft auf dem Hintergrund-Thread und kann bei langen Stücken dauern.
-     */
-    fun convertAudio(uri: Uri) {
+    fun convertAudio(uri: Uri) = recognizeImport(uri, Source.CONVERTED)
+
+    fun importScore(uri: Uri) = recognizeImport(uri, Source.SCORE)
+
+    private fun recognizeImport(uri: Uri, source: Source) {
+        if (_importBusy.value || _preview.value != null) return
+        _importBusy.value = true
+        _message.value = "Erkennung läuft … Das kann bei langen Dateien dauern."
         viewModelScope.launch {
-            _message.value = "Umwandlung läuft … Bei langen Stücken dauert das eine Weile."
-            val title = LibraryNames.stripAnyExtension(LibraryNames.cleanFileName(displayName(uri)))
-            val result = withContext(Dispatchers.Default) {
-                runCatching {
-                    val decoded = AudioDecoder.decode(getApplication(), uri)
-                    val notes = SpectralTranscriber().transcribe(decoded.samples, decoded.sampleRate)
-                    check(notes.isNotEmpty()) { "Es wurden keine Töne erkannt." }
-                    MidiWriter.write(notes, title) to notes.size
+            try {
+                val result = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val fileName = displayName(uri) ?: LibraryNames.DEFAULT_TITLE
+                        val title = LibraryNames.stripAnyExtension(LibraryNames.cleanFileName(fileName))
+                        val loaded = if (source == Source.SCORE) {
+                            val app = getApplication<Application>()
+                            ScoreImporter.load(app, uri, app.contentResolver.getType(uri), fileName)
+                        } else null
+                        val notes = if (loaded != null) {
+                            ScoreReader.read(loaded.pages)
+                        } else {
+                            val audio = AudioDecoder.decode(getApplication(), uri)
+                            SpectralTranscriber().transcribe(audio.samples, audio.sampleRate)
+                        }
+                        check(notes.isNotEmpty()) { "Es wurden keine Noten erkannt." }
+                        val midi = MidiWriter.write(notes, title)
+                        ImportPreview(
+                            fileName, MidiParser.parse(midi, title), source,
+                            loaded?.pages?.size, loaded?.pdfPageCount, midi,
+                        )
+                    }
                 }
+                result.onSuccess {
+                    _message.value = null
+                    _preview.value = it
+                }.onFailure {
+                    _message.value = "Erkennung fehlgeschlagen: ${it.message ?: "Datei konnte nicht gelesen werden."}"
+                }
+            } finally {
+                _importBusy.value = false
             }
-            result
-                .onSuccess { (midi, count) ->
-                    withContext(Dispatchers.IO) { repository.addConverted(title, midi) }
-                    _message.value = "„$title“ umgewandelt: $count Noten. Das Ergebnis kann Fehler " +
-                        "enthalten, besonders bei dichter Musik."
-                }
-                .onFailure {
-                    _message.value = "Umwandlung fehlgeschlagen: ${it.message ?: "unbekannter Fehler"}"
-                }
-            refresh()
         }
     }
 
-    /** Liest Noten aus einem PDF oder Bild, erkennt sie und legt die MIDI-Datei in der Bibliothek ab. */
-    fun importScore(uri: Uri) {
+    fun cancelImport() {
+        if (_importBusy.value) return
+        stopPreview()
+        _preview.value = null
+    }
+
+    fun confirmImport() {
+        val pending = _preview.value ?: return
+        if (_importBusy.value) return
+        _importBusy.value = true
+        stopPreview()
         viewModelScope.launch {
-            _message.value = "Noten werden erkannt … Das kann bei mehreren Seiten dauern."
-            val raw = displayName(uri)
-            val mime = getApplication<Application>().contentResolver.getType(uri)
-            val title = LibraryNames.stripAnyExtension(LibraryNames.cleanFileName(raw))
-            val result = withContext(Dispatchers.Default) {
-                runCatching {
-                    val pages = ScoreImporter.load(getApplication(), uri, mime, raw.orEmpty())
-                    val notes = ScoreReader.read(pages)
-                    check(notes.isNotEmpty()) { "Es wurden keine Noten erkannt." }
-                    MidiWriter.write(notes, title) to notes.size
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (pending.source == Source.SCORE) repository.addScore(pending.song.name, pending.midi)
+                        else repository.addConverted(pending.song.name, pending.midi)
+                    }
                 }
+                result.onSuccess {
+                    _preview.value = null
+                    _message.value = "„${it.title}“ zur Bibliothek hinzugefügt."
+                    refresh()
+                }.onFailure {
+                    _message.value = "Die Übung konnte nicht gespeichert werden."
+                }
+            } finally {
+                _importBusy.value = false
             }
-            result
-                .onSuccess { (midi, count) ->
-                    withContext(Dispatchers.IO) { repository.addScore(title, midi) }
-                    _message.value = "„$title“ erkannt: $count Noten. Bitte mit dem Original vergleichen."
-                }
-                .onFailure {
-                    _message.value = "Notenerkennung fehlgeschlagen: ${it.message ?: "unbekannter Fehler"}"
-                }
-            refresh()
         }
+    }
+
+    fun togglePreview() {
+        if (_previewPlaying.value) {
+            stopPreview()
+            return
+        }
+        val song = _preview.value?.song ?: return
+        if (_importBusy.value) return
+        _previewPlaying.value = true
+        previewJob = viewModelScope.launch {
+            val synth = NoteSynth()
+            try {
+                synth.start()
+                val starts = song.notes.groupBy { it.startMs }
+                val ends = song.notes.groupBy { it.endMs }
+                val start = SystemClock.uptimeMillis()
+                for (time in (starts.keys + ends.keys).sorted()) {
+                    delay(time - (SystemClock.uptimeMillis() - start))
+                    ends[time].orEmpty().forEach { synth.noteOff("preview-${it.id}") }
+                    starts[time].orEmpty().forEach { synth.noteOn("preview-${it.id}", it.midi, it.velocity) }
+                }
+            } catch (error: IllegalStateException) {
+                _message.value = "Die Vorschau konnte nicht abgespielt werden."
+            } finally {
+                synth.stop()
+                _previewPlaying.value = false
+            }
+        }
+    }
+
+    fun stopPreview() {
+        previewJob?.cancel()
+        previewJob = null
     }
 
     /** Legt einen YouTube-Link an. Der Titel kommt von YouTube (oEmbed). Die Tonspur wird nicht geladen. */

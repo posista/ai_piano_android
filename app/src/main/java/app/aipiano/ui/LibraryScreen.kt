@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,7 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.aipiano.library.LibraryEntry
@@ -62,6 +68,52 @@ fun LibraryScreen(
         attachTarget = null
     }
 
+    val preview by viewModel.preview.collectAsStateWithLifecycle()
+    val importBusy by viewModel.importBusy.collectAsStateWithLifecycle()
+    val previewPlaying by viewModel.previewPlaying.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.stopPreview()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            viewModel.stopPreview()
+        }
+    }
+
+    preview?.let { pending ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelImport,
+            title = { Text("Importvorschau") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${pending.fileName} · ${pending.song.notes.size} erkannte Noten")
+                    pending.pageSummary?.let { Text(it) }
+                    Text(
+                        if (pending.source == Source.SCORE) {
+                            "Pausen, ♭ und Auflösungszeichen werden nicht erkannt. " +
+                                "Kreuze können unvollständig erkannt werden. Vergleiche die Vorschau mit dem Original."
+                        } else {
+                            "Die Erkennung kann besonders bei dichter Musik vom Original abweichen."
+                        },
+                    )
+                    OutlinedButton(onClick = viewModel::togglePreview, enabled = !importBusy) {
+                        Text(if (previewPlaying) "Vorschau stoppen" else "Vorschau abspielen")
+                    }
+                    message?.let { Text(it) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmImport, enabled = !importBusy) { Text("Speichern") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelImport, enabled = !importBusy) { Text("Abbrechen") }
+            },
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -76,23 +128,12 @@ fun LibraryScreen(
         }
 
         Button(onClick = { pickFile.launch(arrayOf("*/*")) }) { Text("MIDI-Datei hinzufügen") }
-        Button(onClick = { pickMedia.launch(arrayOf("audio/*", "video/*")) }) {
+        Button(onClick = { pickMedia.launch(arrayOf("audio/*", "video/*")) }, enabled = !importBusy) {
             Text("Audio oder Video umwandeln")
         }
-        Button(onClick = { pickScore.launch(arrayOf("application/pdf", "image/*")) }) {
+        Button(onClick = { pickScore.launch(arrayOf("application/pdf", "image/*")) }, enabled = !importBusy) {
             Text("Noten als PDF oder Bild erkennen")
         }
-        Text(
-            "Notenerkennung: funktioniert nur bei sauber gedruckten, einfachen Noten (eine Stimme, " +
-                "Violin- und Bassschlüssel, ohne Vorzeichen-Erkennung). Das Ergebnis immer prüfen.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(
-            "Umwandlung: Die Tonspur wird analysiert und als MIDI gespeichert. Das Ergebnis ist eine " +
-                "Näherung und muss nicht perfekt sein. Nutze nur Aufnahmen, für die du die Rechte hast.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
         OutlinedTextField(
             value = link,
             onValueChange = { link = it },

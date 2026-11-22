@@ -13,17 +13,19 @@ import android.os.ParcelFileDescriptor
  */
 object ScoreImporter {
 
+    data class LoadedScore(val pages: List<BinaryImage>, val pdfPageCount: Int? = null)
+
     /** Breite, auf die jede Seite gerendert wird. Höhere Werte sind genauer, aber langsamer. */
     private const val TARGET_WIDTH = 2000
     private const val MAX_PAGES = 12
     private const val DARK_LEVEL = 140
 
-    fun load(context: Context, uri: Uri, mime: String?, name: String): List<BinaryImage> {
+    fun load(context: Context, uri: Uri, mime: String?, name: String): LoadedScore {
         val isPdf = mime == "application/pdf" || name.endsWith(".pdf", ignoreCase = true)
-        return if (isPdf) renderPdf(context, uri) else listOf(loadImage(context, uri))
+        return if (isPdf) renderPdf(context, uri) else LoadedScore(listOf(loadImage(context, uri)))
     }
 
-    private fun renderPdf(context: Context, uri: Uri): List<BinaryImage> {
+    private fun renderPdf(context: Context, uri: Uri): LoadedScore {
         val descriptor: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(uri, "r")
             ?: error("PDF nicht lesbar")
         descriptor.use {
@@ -37,15 +39,18 @@ object ScoreImporter {
                         val width = TARGET_WIDTH
                         val height = (page.height * scale).toInt()
                         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        bitmap.eraseColor(0xFFFFFFFF.toInt())
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        pages += toBinary(bitmap)
-                        bitmap.recycle()
+                        try {
+                            bitmap.eraseColor(0xFFFFFFFF.toInt())
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            pages += toBinary(bitmap)
+                        } finally {
+                            bitmap.recycle()
+                        }
                     } finally {
                         page.close()
                     }
                 }
-                return pages
+                return LoadedScore(pages, renderer.pageCount)
             } finally {
                 renderer.close()
             }

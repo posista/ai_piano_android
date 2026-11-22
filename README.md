@@ -84,11 +84,18 @@ Zwei Schalter, jeweils im Hauptbildschirm (Button „Ton“) und in den Einstell
 ## Modi (Stand Schritt 4)
 
 - **Wartemodus** (Standard): Bevor eine geübte Note beginnt, hält das Stück an. Es läuft erst
-  weiter, wenn die richtige Taste gespielt wird. Bei einem Akkord müssen alle Töne gleichzeitig
-  gedrückt werden, die Töne können nacheinander kommen, solange sie innerhalb des Zeitfensters liegen.
-  Der Hinweis „Warte auf: C4 + E4 + G4“ zeigt, was gerade fehlt.
+  weiter, wenn die angezeigte Taste neu angeschlagen wird. Bei aktivierter Gleichzeitigkeit
+  müssen die seit dem Haltepunkt angeschlagenen Akkordtöne gemeinsam gehalten werden.
+  Bei einer Akkordübung mit Mikrofon erklärt ein Hinweis vor dem Start die Einzelwertung und
+  führt bei Bedarf zur Eingabeauswahl.
 - **Abspielmodus:** Das Stück läuft im eingestellten Tempo weiter, unabhängig von der Eingabe.
-  Richtige und falsche Töne werden trotzdem gezählt und farbig markiert.
+  Jeder Anschlag kann der zeitlich nächsten offenen Note derselben Tonhöhe in der gewählten Hand zugeordnet werden.
+  Bis einschließlich 100 ms Abstand ist er pünktlich. Bei mehr als 100 bis einschließlich 350 ms ist
+  er zu früh oder zu spät. Ohne zugeordneten Anschlag gilt die Note als ausgelassen. Die Fenster
+  beziehen sich auf echte Spielzeit und gelten bei jedem Tempo.
+  Die Auswertung empfiehlt den Vier-Sekunden-Abschnitt der Stückzeit mit den meisten Timingfehlern
+  oder ausgelassenen Noten. Bei Gleichstand erscheint der frühere Abschnitt. „Abschnitt wiederholen“
+  übernimmt die Handwahl und das eingestellte Tempo.
 
 Umschalten geht über den Button „Modus“ im Hauptbildschirm oder in den Einstellungen.
 Die nicht geübte Hand läuft in beiden Modi im Takt mit.
@@ -142,7 +149,8 @@ USB-C, je nach Keyboard) benötigt. Das Handy muss USB-Host/MIDI unterstützen.
 
 In der Bibliothek gibt es den Button **„Audio oder Video umwandeln“**. Ausgewählt werden kann eine
 Audio- oder Videodatei (WAV, MP3, M4A/AAC, OGG, MP4 u. a.). Die Tonspur wird gelesen, in Noten
-umgewandelt und als MIDI-Datei in der Bibliothek abgelegt. Dann lässt sie sich wie jede andere
+umgewandelt. Die Vorschau zeigt Dateiname und Notenzahl und lässt sich anhören. Nach dem
+Speichern lässt sich die MIDI-Datei wie jede andere
 MIDI-Datei spielen.
 
 Wichtig:
@@ -161,9 +169,10 @@ Wichtig:
   Die Schlüssel und das Kreuz kommen aus der Musikschrift Bravura (SIL Open Font License, siehe
   `licenses/Bravura-OFL-1.1.txt`).
 - **Noten aus PDF oder Bild:** In der Bibliothek über „Noten als PDF oder Bild erkennen“. Erkannt werden
-  gerade gedruckte Notenlinien, Notenköpfe, Tonhöhe über die Position und eine grobe Dauer. Nicht erkannt
-  werden Vorzeichen (es gilt immer der natürliche Ton), Pausen, verbundene Achtel, Verzierungen und Text.
-  Das Ergebnis ist eine MIDI-Datei in der Bibliothek und muss mit dem Original verglichen werden.
+  gerade gedruckte Notenlinien, Notenköpfe und eine grobe Dauer. Die Erkennung von Kreuzen ist
+  heuristisch. Be, Auflösungszeichen, Pausen, verbundene Achtel, Verzierungen und Text bleiben
+  unberücksichtigt. Die Vorschau zeigt bei PDFs auch die verarbeiteten und ausgelassenen Seiten
+  (höchstens 12 Seiten werden verarbeitet). Speichere das Ergebnis nach dem Vergleich mit dem Original.
   Prüfstand: Zufällige zweistimmige Melodien mit Vierteln, Halben, Ganzen, Akkorden und Kreuzen werden
   mit echten Notenköpfen (Bravura) gezeichnet und zurückgelesen. Ergebnis: etwa 74 % der Noten werden
   richtig erkannt, 85 % der erkannten Noten stimmen. Echte Partituren sind ungetestet und werden
