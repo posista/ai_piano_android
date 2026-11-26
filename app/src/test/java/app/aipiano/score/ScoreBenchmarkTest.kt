@@ -24,12 +24,13 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34])
 class ScoreBenchmarkTest {
 
-    data class Truth(val midi: Int, val startBeat: Double, val beats: Double, val staff: Int)
+    data class Truth(val midi: Int, val startBeat: Double, val beats: Double, val staff: Int, val beamed: Boolean = false)
 
     private val staffSpace = 20.0
     private val pxPerBeat = 60.0
     private val leftMargin = 200.0
     private val beatsPerStaff = 16
+    private val BEAMED_EIGHTHS = false
 
     private val typeface: Typeface by lazy {
         Typeface.createFromFile(File("src/test/resources/bravura_full.otf"))
@@ -45,6 +46,16 @@ class ScoreBenchmarkTest {
             while (start < beatsPerStaff) {
                 val remaining = beatsPerStaff - start
                 val options = listOf(1.0, 1.0, 1.0, 2.0, 4.0).filter { it <= remaining }
+                // Achtelpaare mit Balken sind noch nicht erkennbar (siehe README), daher vorerst aus
+                if (BEAMED_EIGHTHS && remaining >= 1.0 && rnd.nextDouble() < 0.3) {
+                    // Achtelpaar mit gemeinsamem Balken
+                    for (k in 0..1) {
+                        val m = range.first + rnd.nextInt(range.last - range.first + 1)
+                        truth += Truth(m, start + 0.5 * k, 0.5, staff, beamed = true)
+                    }
+                    start += 1.0
+                    continue
+                }
                 val beats = options[rnd.nextInt(options.size)]
                 val midi = range.first + rnd.nextInt(range.last - range.first + 1)
                 truth += Truth(midi, start, beats, staff)
@@ -125,6 +136,29 @@ class ScoreBenchmarkTest {
             }
         }
 
+        // Balken: je zwei aufeinanderfolgende Achtel einer Stimme werden mit einem Balken verbunden
+        for (i in 0 until truth.size - 1) {
+            val a = truth[i]
+            val b = truth[i + 1]
+            if (!(a.beamed && b.beamed && a.staff == b.staff && a.startBeat + 0.5 == b.startBeat)) continue
+            val treble = a.staff == 0
+            val bottom = if (treble) trebleBottom else bassBottom
+            val refStep = if (treble) StaffMath.TREBLE_BOTTOM_STEP else StaffMath.BASS_BOTTOM_STEP
+            val stemUp = StaffMath.step(a.midi) < refStep + 4
+            val ya = bottom - (StaffMath.step(a.midi) - refStep) * staffSpace / 2
+            val yb = bottom - (StaffMath.step(b.midi) - refStep) * staffSpace / 2
+            val length = 3.5 * staffSpace
+            val xa = leftMargin + a.startBeat * pxPerBeat + stroke / 2
+            val xb = leftMargin + b.startBeat * pxPerBeat + stroke / 2
+            val tipA = if (stemUp) ya - length else ya + length
+            val tipB = if (stemUp) yb - length else yb + length
+            val beamTop = if (stemUp) minOf(tipA, tipB) else maxOf(tipA, tipB) - 0.5 * staffSpace
+            // Stiele bis zum Balken, dann der Balken selbst
+            canvas.drawRect(xa.toFloat(), minOf(ya, tipA).toFloat(), (xa + stroke).toFloat(), maxOf(ya, tipA).toFloat(), paint)
+            canvas.drawRect(xb.toFloat(), minOf(yb, tipB).toFloat(), (xb + stroke).toFloat(), maxOf(yb, tipB).toFloat(), paint)
+            canvas.drawRect(xa.toFloat(), beamTop.toFloat(), (xb + stroke).toFloat(), (beamTop + 0.5 * staffSpace).toFloat(), paint)
+        }
+
         File("build/review").mkdirs()
         File("build/review/benchmark_last.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
@@ -149,7 +183,7 @@ class ScoreBenchmarkTest {
             val startBeat = p.startSec / 0.5
             val beats = (p.endSec - p.startSec) / 0.5
             val match = remaining.firstOrNull {
-                it.midi == p.midi && abs(it.startBeat - startBeat) <= 0.3 && abs(it.beats - beats) <= 0.6
+                it.midi == p.midi && abs(it.startBeat - startBeat) <= 0.3 && abs(it.beats - beats) <= 0.25
             }
             if (match != null) {
                 hits++
