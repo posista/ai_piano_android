@@ -146,6 +146,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun rename(entryId: String, newTitle: String) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { repository.rename(entryId, newTitle) }
+            _message.value = if (ok) "Eintrag umbenannt." else "Der Name darf nicht leer sein."
+            refresh()
+        }
+    }
+
     fun delete(entryId: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { repository.delete(entryId) }

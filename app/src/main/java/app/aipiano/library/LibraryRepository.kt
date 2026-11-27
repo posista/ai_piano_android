@@ -63,6 +63,19 @@ class LibraryRepository(context: Context) {
     @Synchronized
     fun readMidi(id: String): ByteArray? = File(dir, "$id.mid").takeIf { it.exists() }?.readBytes()
 
+    /** Ändert den Titel eines Eintrags. Leere Titel werden abgelehnt. */
+    @Synchronized
+    fun rename(id: String, title: String): Boolean {
+        val clean = title.trim()
+        if (clean.isEmpty()) return false
+        val all = readAll()
+        val position = all.indexOfFirst { it.id == id }
+        if (position < 0) return false
+        all[position] = all[position].copy(title = clean)
+        writeAll(all)
+        return true
+    }
+
     @Synchronized
     fun delete(id: String) {
         File(dir, "$id.mid").delete()

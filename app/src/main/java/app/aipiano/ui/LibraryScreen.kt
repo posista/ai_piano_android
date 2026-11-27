@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +48,8 @@ fun LibraryScreen(
     val context = LocalContext.current
     var link by remember { mutableStateOf("") }
     var attachTarget by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<LibraryEntry?>(null) }
+    var newName by remember { mutableStateOf("") }
 
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importFile(uri)
@@ -122,6 +126,30 @@ fun LibraryScreen(
             Text("Noch keine Stücke gespeichert.", style = MaterialTheme.typography.bodyMedium)
         }
 
+        renaming?.let { target ->
+            AlertDialog(
+                onDismissRequest = { renaming = null },
+                title = { Text("Umbenennen") },
+                text = {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        singleLine = true,
+                        label = { Text("Neuer Name") },
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        viewModel.rename(target.id, newName)
+                        renaming = null
+                    }) { Text("Speichern") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renaming = null }) { Text("Abbrechen") }
+                },
+            )
+        }
+
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(entries, key = { it.id }) { entry ->
                 EntryCard(
@@ -136,6 +164,10 @@ fun LibraryScreen(
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it)))
                         }
                     },
+                    onRename = {
+                        renaming = entry
+                        newName = entry.title
+                    },
                     onDelete = { viewModel.delete(entry.id) },
                 )
             }
@@ -149,6 +181,7 @@ private fun EntryCard(
     onPlay: () -> Unit,
     onAttach: () -> Unit,
     onOpenLink: () -> Unit,
+    onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -171,6 +204,7 @@ private fun EntryCard(
                 if (entry.youtubeUrl != null) {
                     OutlinedButton(onClick = onOpenLink) { Text("Link öffnen") }
                 }
+                OutlinedButton(onClick = onRename) { Text("Umbenennen") }
                 OutlinedButton(onClick = onDelete) { Text("Löschen") }
             }
         }
