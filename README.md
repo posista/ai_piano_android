@@ -191,6 +191,20 @@ Der Button „Modus“ schaltet der Reihe nach durch:
   von Beethoven (1824), Wikimedia Commons, Lizenz: Public domain. Nur für Tests, nicht Teil der App.
 - `app/src/test/resources/bravura_full.otf`: Musikschrift Bravura, SIL Open Font License 1.1. Nur für Tests.
 
+## Noten als Bild in MIDI umwandeln (Rechner)
+
+Für bessere Ergebnisse als die eingebaute Erkennung gibt es `tools/score_to_midi.py`. Es nutzt das
+Open-Source-Programm `oemer` (MIT-Lizenz) und music21:
+
+```
+python3 -m venv venv
+./venv/bin/pip install oemer onnxruntime music21
+./venv/bin/python tools/score_to_midi.py seite.png seite.mid
+```
+
+Die entstandene MIDI-Datei lädt man in der App über „MIDI öffnen“. Das Werkzeug ist auf dem Rechner
+noch nicht von Ende zu Ende getestet, es wurde nur die Syntax geprüft.
+
 ## Lizenz
 
 Noch nicht festgelegt.
