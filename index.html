@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#171311" />
+    <meta name="description" content="Eigene Klavierstücke laden und Note für Note im eigenen Tempo üben." />
+    <title>AI Piano</title>
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./src/style.css" />
+    <script type="module" src="./src/main.ts"></script>
+  </head>
+  <body>
+    <main id="home">
+      <h1>AI Piano</h1>
+      <p class="lead">Lade ein Klavierstück. Es wartet auf dich, bis du den richtigen Ton triffst.</p>
+      <label class="load" id="drop">
+        <input type="file" id="file" accept=".mid,.midi,audio/*,video/mp4,video/webm" />
+        <strong>Stück laden</strong>
+        <span>MIDI, MP3, WAV, M4A oder MP4</span>
+      </label>
+      <p id="home-status" role="status"></p>
+      <h2>Deine Stücke</h2>
+      <ul id="songs"></ul>
+      <p class="small">Alles bleibt auf diesem Gerät. Nichts wird hochgeladen.</p>
+    </main>
+
+    <section id="player" hidden>
+      <header>
+        <div class="row">
+          <button id="back" class="quiet" aria-label="Zurück zur Übersicht">←</button>
+          <h2 id="title"></h2>
+          <button id="play" class="primary"></button>
+        </div>
+        <div class="row controls">
+          <fieldset class="switch">
+            <legend>Modus</legend>
+            <label><input type="radio" name="mode" value="wait" /><span>Warten</span></label>
+            <label><input type="radio" name="mode" value="video" /><span>Video</span></label>
+          </fieldset>
+          <fieldset class="switch">
+            <legend>Stufe</legend>
+            <label><input type="radio" name="level" value="easy" /><span>Leicht</span></label>
+            <label><input type="radio" name="level" value="original" /><span>Original</span></label>
+          </fieldset>
+          <label class="field">Eingabe
+            <select id="input">
+              <option value="touch">Bildschirmtasten</option>
+              <option value="midi">MIDI-Keyboard</option>
+              <option value="mic">Mikrofon</option>
+            </select>
+          </label>
+          <label class="field">Tempo <output id="speed-text"></output>
+            <input type="range" id="speed" min="25" max="125" step="5" />
+          </label>
+          <label class="check"><input type="checkbox" id="sound" /> Ton</label>
+        </div>
+        <input type="range" id="seek" min="0" step="0.01" aria-label="Stelle im Stück" />
+        <div class="row status">
+          <p id="status" role="status"></p>
+          <button id="skip" class="quiet">Überspringen</button>
+        </div>
+      </header>
+      <canvas id="roll" role="img" aria-label="Fallende Noten über einer Klaviatur"></canvas>
+    </section>
+
+    <dialog id="convert">
+      <h2>In Noten umwandeln</h2>
+      <p id="convert-name"></p>
+      <p>Am besten klappt eine reine Klavieraufnahme. Gesang, Schlagzeug und andere Instrumente führen zu falschen Noten.</p>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <p id="convert-status" role="status"></p>
+      <div class="row">
+        <button id="convert-cancel" class="quiet">Abbrechen</button>
+        <button id="convert-start" class="primary" autofocus>Umwandeln</button>
+      </div>
+    </dialog>
+  </body>
+</html>

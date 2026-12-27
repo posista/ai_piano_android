@@ -1,0 +1,79 @@
+:root {
+  color-scheme: dark;
+  --ground: #171311; --panel: #231d1a; --line: #40362f;
+  --text: #f5efe3; --soft: #b9ae9d; --accent: #eeb84f; --felt: #9c2437; --error: #ff8a80;
+  font: 16px/1.45 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--ground); color: var(--text); }
+h1, h2, p { margin: 0; }
+h1, h2 { font-family: 'Iowan Old Style', Palatino, 'Palatino Linotype', Georgia, serif; font-weight: 600; text-wrap: balance; }
+button, select, input { font: inherit; color: inherit; accent-color: var(--accent); }
+:focus-visible, .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; cursor: pointer; touch-action: manipulation; }
+.primary { background: var(--accent); color: #231d1a; font-weight: 650; }
+.quiet { background: transparent; color: var(--soft); }
+.quiet:hover { color: var(--text); }
+.row { display: flex; align-items: center; gap: 8px; }
+
+/* Übersicht */
+#home { max-width: 620px; margin: 0 auto; padding: max(40px, 8vh) 20px 40px; }
+#home h1 { font-size: clamp(2.6rem, 11vw, 4rem); line-height: 1; }
+#home h2 { font-size: 1.3rem; margin: 36px 0 8px; }
+.lead { color: var(--soft); font-size: 1.12rem; margin: 14px 0 28px; max-width: 34ch; }
+.small { color: var(--soft); font-size: 0.9rem; margin-top: 24px; }
+.load { display: block; padding: 26px 22px; background: var(--panel); border-top: 4px solid var(--felt); border-radius: 0 0 10px 10px; cursor: pointer; }
+.load:hover, .load.over { background: #2e2622; }
+.load:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.load input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.load strong { display: block; font-size: 1.35rem; color: var(--accent); }
+.load span { color: var(--soft); }
+#home-status { color: var(--error); margin-top: 12px; }
+#songs { list-style: none; margin: 0; padding: 0; }
+#songs li { display: flex; border-bottom: 1px solid var(--line); }
+#songs button { min-height: 56px; background: none; padding: 0; }
+#songs .open { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#songs .open:hover { color: var(--accent); }
+#songs .delete { color: var(--soft); padding: 0 4px 0 16px; font-size: 0.9rem; }
+
+/* Spielen */
+#player { position: fixed; inset: 0; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#player header { padding: 6px 10px 2px; }
+#title { flex: 1; min-width: 0; font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#play { min-width: 104px; }
+.controls { flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
+.switch { display: flex; margin: 0; padding: 0; border: 0; min-width: 0; background: var(--panel); border-radius: 8px; }
+.switch legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.switch input { position: absolute; opacity: 0; }
+.switch span { display: block; padding: 9px 13px; border-radius: 8px; color: var(--soft); cursor: pointer; }
+.switch input:checked + span { background: var(--text); color: #231d1a; font-weight: 600; }
+.field { display: flex; align-items: center; gap: 8px; color: var(--soft); font-size: 0.92rem; }
+.field select { min-height: 42px; padding: 0 8px; background: var(--panel); color: var(--text); border: 0; border-radius: 8px; }
+.field input { width: 110px; min-height: 36px; }
+#speed-text { min-width: 4.2ch; color: var(--text); font-variant-numeric: tabular-nums; }
+.check { display: flex; align-items: center; gap: 6px; min-height: 42px; }
+.check input { width: 20px; height: 20px; }
+#seek { display: block; width: 100%; margin: 6px 0 0; height: 24px; }
+.status { min-height: 44px; }
+#status { flex: 1; font-size: 0.98rem; }
+#status.error { color: var(--error); }
+#roll { flex: 1; min-height: 0; width: 100%; touch-action: none; }
+
+@media (max-height: 480px) {
+  .switch span { padding: 5px 10px; }
+  .field select, .check { min-height: 34px; }
+  .field { font-size: 0.85rem; }
+  .controls { gap: 4px 10px; margin-top: 2px; }
+  #seek { height: 16px; margin: 2px 0 0; }
+  .status, #player header button { min-height: 34px; }
+}
+
+dialog { width: min(440px, calc(100vw - 32px)); padding: 24px; border: 0; border-top: 4px solid var(--felt); border-radius: 0 0 10px 10px; background: var(--panel); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / 0.65); }
+dialog p { margin-top: 10px; color: var(--soft); }
+#convert-name { color: var(--text); overflow-wrap: anywhere; }
+dialog progress { width: 100%; height: 10px; margin-top: 18px; accent-color: var(--accent); }
+dialog .row { justify-content: flex-end; margin-top: 18px; }
+#convert-status.error { color: var(--error); }
