@@ -1,5 +1,7 @@
 // Hält alle Dateien der App bereit, damit sie ohne Internet startet. FILES und VERSION setzt der Build ein.
 const FILES = __FILES__;
+// Manche Server antworten mit „Vary: Origin“. Ohne diese Angabe gälten gespeicherte Dateien dann als unbekannt.
+const LOOSE = { ignoreVary: true };
 const CACHE = 'ai-piano-__VERSION__';
 
 self.addEventListener('install', (e) => {
@@ -15,6 +17,6 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   // Die Seite selbst zuerst aus dem Netz (neue Version), alles andere trägt eine Prüfsumme im Namen.
-  if (e.request.mode === 'navigate') e.respondWith(fetch(e.request).catch(() => caches.match('./')));
-  else e.respondWith(caches.match(e.request).then((hit) => hit ?? fetch(e.request)));
+  if (e.request.mode === 'navigate') e.respondWith(fetch(e.request).catch(() => caches.match('./', LOOSE)));
+  else e.respondWith(caches.match(e.request, LOOSE).then((hit) => hit ?? fetch(e.request)));
 });

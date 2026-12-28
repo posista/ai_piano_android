@@ -23,6 +23,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Browser-Tests an der fertigen Seite
+        run: npx playwright test
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
       - name: Nach gh-pages legen
         working-directory: dist
         run: |

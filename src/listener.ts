@@ -15,8 +15,8 @@ export const BUFFER = 32768;
 /** Abstand zum Vergleichszeitpunkt "kurz davor" in Sekunden. */
 const LOOKBACK = 0.12;
 
-export interface ListenOptions { share: number; contrast: number; rise: number; silence: number; below: number; cluster: number }
-export const LISTEN: ListenOptions = { share: 0.1, contrast: 1.4, rise: 1.3, silence: 0.002, below: 0.2, cluster: 0.6 };
+export interface ListenOptions { share: number; contrast: number; rise: number; silence: number; below: number; cluster: number; odd: number; block: number; confirm: number }
+export const LISTEN: ListenOptions = { share: 0.1, contrast: 1.4, rise: 1.3, silence: 0.002, below: 0.2, cluster: 0.8, odd: 0.05, block: 0.5, confirm: 0.06 };
 
 const windows = new Map<number, Float32Array>();
 function hann(size: number) {
@@ -47,47 +47,102 @@ function loudness(x: Float32Array, end: number, size: number) {
   return Math.sqrt(sum / size);
 }
 
-/**
- * Welche der Töne in `open` wurden gerade angeschlagen? x = die neuesten BUFFER Abtastwerte.
- * `chord` ist der ganze erwartete Akkord, auch die schon erkannten Töne.
- */
-export function heard(x: Float32Array, rate: number, open: number[], chord = open, o: ListenOptions = LISTEN): number[] {
-  const end = x.length;
-  const before = end - Math.round(LOOKBACK * rate);
-  // Fenster so lang, dass Nachbartasten getrennt werden (rund 40 Schwingungen).
-  const measure = (f: number, until = end) => strength(x, until, windowSize(f, rate), f, rate);
-  const rises = (f: number, now: number) => now > o.rise * measure(f, before);
-
-  return open.filter((pitch) => {
-    const base = 440 * 2 ** ((pitch - 69) / 12);
-    // Tiefe Grundtöne sind an kleinen Mikrofonen kaum hörbar, dort zählt ein Oberton.
-    const harmonic = Math.ceil(110 / base);
-    const f = base * harmonic;
-    const level = loudness(x, end, windowSize(f, rate));
-    if (level < o.silence) return false;
-
-    const now = measure(f);
-    if (now < level * o.share) return false;
-    for (const step of [-1, 1]) {
-      const neighbour = measure(f * 2 ** (step / 12));
-      if (now < neighbour * (chord.includes(pitch + step) ? o.cluster : o.contrast)) return false;
-    }
-    if (!rises(f, now)) return false;
-
-    if (harmonic > 1) {
-      // Bei der Oktave darüber fehlt jeder zweite Oberton. Also muss auch der nächste da sein.
-      const second = measure(f + base);
-      return second > now * 0.05 && second > o.contrast * measure((f + base) * 2 ** (-1 / 12));
-    }
-    // Wurde in Wahrheit die Oktave darunter angeschlagen? Dann ist deren Grundton neu dazugekommen.
-    // Gleiches Fenster wie oben, damit beide Töne gleich schnell ansprechen.
-    if (!chord.includes(pitch - 12)) {
-      const size = windowSize(f, rate);
-      const below = strength(x, end, size, f / 2, rate);
-      if (below > now * o.below && below > o.rise * strength(x, before, size, f / 2, rate)) return false;
-    }
-    return true;
-  });
-}
-
 const windowSize = (f: number, rate: number) => Math.min(16384, Math.round((40 * rate) / f));
+const frequency = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12);
+
+/** Liegt f auf einem der ersten Obertöne eines der Töne? Dann sagt Energie dort nichts aus. */
+const belongsTo = (f: number, pitches: number[]) =>
+  pitches.some((p) => {
+    const ratio = f / frequency(p);
+    return ratio > 0.97 && ratio < 8.3 && Math.abs(12 * Math.log2(ratio / Math.round(ratio))) < 0.7;
+  });
+
+/** So lange gilt ein erkannter Ton als Erklärung für Energie in seinen Obertönen (Sekunden). */
+const RECENT = 0.6;
+/** Derselbe Anschlag darf nicht zweimal zählen, wenn ein Ton wiederholt wird. */
+const REPEAT = 0.25;
+
+export class Listener {
+  private readonly accepted = new Map<number, number>();
+  private readonly blocked = new Map<number, number>();
+  private readonly candidates = new Map<number, number>();
+
+  private readonly rate: number;
+  private readonly o: ListenOptions;
+
+  constructor(rate: number, options: ListenOptions = LISTEN) {
+    this.rate = rate;
+    this.o = options;
+  }
+
+  /**
+   * Welche der Töne in `open` wurden gerade angeschlagen?
+   * x = die neuesten BUFFER Abtastwerte, time = Uhrzeit dazu in Sekunden,
+   * chord = der ganze erwartete Akkord, auch die schon erkannten Töne.
+   */
+  hear(x: Float32Array, time: number, open: number[], chord = open): number[] {
+    const { rate, o } = this;
+    const end = x.length;
+    const before = end - Math.round(LOOKBACK * rate);
+    const known = [...chord];
+    for (const [p, t] of this.accepted) if (time - t < RECENT) known.push(p);
+
+    /** Stärke an f, falls dort gerade ein Teilton neu eingesetzt hat, sonst 0. */
+    const fresh = (f: number, size = windowSize(f, rate), below = o.contrast, above = o.contrast, step = 1, past = before) => {
+      const now = strength(x, end, size, f, rate);
+      return now > below * strength(x, end, size, f * 2 ** (-step / 12), rate) &&
+        now > above * strength(x, end, size, f * 2 ** (step / 12), rate) &&
+        now > o.rise * strength(x, past, size, f, rate) ? now : 0;
+    };
+
+    const struck = open.filter((pitch) => {
+      if (time - (this.accepted.get(pitch) ?? -1) < REPEAT) return false;
+      const base = frequency(pitch);
+      // Tiefe Grundtöne sind an kleinen Mikrofonen kaum hörbar, dort zählt ein Oberton.
+      const harmonic = Math.ceil(110 / base);
+      const f = base * harmonic;
+      const size = windowSize(f, rate);
+      const level = loudness(x, end, size);
+      if (level < o.silence) return false;
+
+      // Der Ton ist schon aufgefallen: kurz abwarten, bis das Anschlaggeräusch weg ist, dann prüfen,
+      // ob in Wahrheit die Oktave darunter klingt. Deren Teiltöne liegen genau zwischen den erwarteten.
+      const since = this.candidates.get(pitch);
+      if (since !== undefined) {
+        if (time - since < o.confirm) return false;
+        this.candidates.delete(pitch);
+        const past = before - Math.round((time - since) * rate); // vor dem Anschlag
+        const own = strength(x, end, size, f, rate);
+        const between = [1, 3, 5].map((k) => (k * base) / 2).filter((b) => b >= 80 && !belongsTo(b, known));
+        const tooLow = between.some((b) => {
+          const low = b < base;
+          return fresh(b, low ? size : undefined, o.contrast, o.contrast, low ? 2 : 1, past) > Math.max(own * o.below, level * 0.02);
+        });
+        if (!tooLow) return true;
+        this.blocked.set(pitch, time + o.block);
+      }
+      if (time < (this.blocked.get(pitch) ?? 0)) return false;
+
+      // Steht die Nachbartaste selbst im Akkord, darf sie ähnlich laut sein.
+      const contrast = (step: number) => (chord.includes(pitch + step) ? o.cluster : o.contrast);
+      const now = fresh(f, size, contrast(-1), contrast(1));
+      if (!now || now < level * o.share) return false;
+
+      // Zu hoch gegriffen? Der Oktave darüber fehlen alle ungeraden Teiltöne.
+      if (harmonic > 1) {
+        const odd = harmonic % 2 ? harmonic + 2 : harmonic + 1;
+        if (fresh(base * odd) < now * o.odd) return false;
+      }
+      if (known.includes(pitch - 12)) return true;
+      this.candidates.set(pitch, time);
+      return false;
+    });
+    for (const p of struck) this.accept(p, time);
+    return struck;
+  }
+
+  /** Ton gilt als gespielt, auch wenn er nicht über das Mikrofon kam. */
+  accept(pitch: number, time: number) {
+    this.accepted.set(pitch, time);
+  }
+}

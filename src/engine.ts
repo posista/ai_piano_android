@@ -16,6 +16,10 @@ const CATCH_UP = 8;
  */
 export class Engine {
   readonly chords: Chord[];
+  /** Eigene Noten und Begleitung zusammen, nach Beginn sortiert. */
+  readonly all: Note[];
+  readonly backing: Note[];
+  private readonly backingSet: Set<Note>;
   readonly duration: number;
   position = -1.5;
   playing = false;
@@ -24,16 +28,26 @@ export class Engine {
   readonly hits = new Set<Note>();
   readonly held = new Set<number>();
   mistakes = 0;
-  /** Wird für jede Note aufgerufen, die im Videomodus an der Reihe ist. */
+  /** Wird für jede Note aufgerufen, die die App selbst spielen soll. */
   onNote: (note: Note) => void = () => {};
   onFinish: () => void = () => {};
 
   private next = 0; // Index des nächsten Akkords
+  private nextBacking = 0;
   private struck = new Set<number>(); // Töne des Zielakkords, die schon angeschlagen wurden
 
-  constructor(readonly notes: Note[], public mode: Mode) {
+  /** backing = Noten, die die App begleitend selbst spielt. */
+  constructor(readonly notes: Note[], public mode: Mode, backing: Note[] = []) {
+    this.backing = backing;
+    this.backingSet = new Set(backing);
     this.chords = toChords(notes);
-    this.duration = notes.reduce((max, n) => Math.max(max, n.end), 0);
+    this.all = [...notes, ...backing].sort((a, b) => a.start - b.start);
+    this.duration = this.all.reduce((max, n) => Math.max(max, n.end), 0);
+  }
+
+  /** Spielt die App diese Note selbst? */
+  isBacking(note: Note): boolean {
+    return this.backingSet.has(note);
   }
 
   get target(): Chord | undefined {
@@ -57,6 +71,7 @@ export class Engine {
       const done = this.chords[this.next - 1]?.time ?? -Infinity;
       if (this.position < done) {
         this.position = Math.min(done, this.position + seconds * this.speed * CATCH_UP);
+        this.playBacking();
         return;
       }
       this.position = Math.min(this.position + seconds * this.speed, this.target?.time ?? Infinity);
@@ -67,6 +82,7 @@ export class Engine {
         this.next++;
       }
     }
+    this.playBacking();
     if (!this.target && this.position >= this.duration) {
       this.playing = false;
       this.onFinish();
@@ -109,6 +125,8 @@ export class Engine {
     this.position = time;
     this.next = this.chords.findIndex((c) => c.time >= time);
     if (this.next < 0) this.next = this.chords.length;
+    this.nextBacking = this.backing.findIndex((n) => n.start >= time);
+    if (this.nextBacking < 0) this.nextBacking = this.backing.length;
     this.struck.clear();
     for (const n of this.hits) if (n.start >= time) this.hits.delete(n);
     if (time <= 0) this.mistakes = 0;
@@ -117,6 +135,12 @@ export class Engine {
   setMode(mode: Mode) {
     this.mode = mode;
     this.seek(this.position);
+  }
+
+  private playBacking() {
+    // Steht das Stück auf einem Akkord, wartet auch die Begleitung, bis er gespielt ist.
+    const until = this.waiting ? this.position - 1e-6 : this.position;
+    while (this.backing[this.nextBacking]?.start <= until) this.onNote(this.backing[this.nextBacking++]);
   }
 
   private advance() {

@@ -1,19 +1,24 @@
 {
   "name": "ai-piano",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run --dir test",
+    "test:browser": "npm run build && playwright test"
   },
   "dependencies": {
     "@spotify/basic-pitch": "^1.0.1",
-    "@tonejs/midi": "^2.0.28"
+    "@tonejs/midi": "^2.0.28",
+    "fflate": "^0.8.4",
+    "vexflow": "^5.12.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"

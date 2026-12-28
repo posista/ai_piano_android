@@ -43,7 +43,13 @@ button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; curso
 #player header { padding: 6px 10px 2px; }
 #title { flex: 1; min-width: 0; font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #play { min-width: 104px; }
-.controls { flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 6px; }
+#options { padding: 8px 0 2px; }
+#options-toggle { flex: 1 0 auto; max-width: 100%; padding: 0 4px; text-align: left; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#options-toggle::after { content: ' ▾'; }
+#options-toggle[aria-expanded='true']::after { content: ' ▴'; }
+.wide { width: 100%; min-height: 52px; margin-top: 10px; background: var(--panel); border-radius: 10px; }
+.wide:hover { background: #2e2622; }
 .switch { display: flex; margin: 0; padding: 0; border: 0; min-width: 0; background: var(--panel); border-radius: 8px; }
 .switch legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .switch input { position: absolute; opacity: 0; }
@@ -59,6 +65,17 @@ button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; curso
 .status { min-height: 44px; }
 #status { flex: 1; font-size: 0.98rem; }
 #status.error { color: var(--error); }
+#score { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #f5efe3; }
+#score.guessed::after { content: 'Takt geschätzt'; position: absolute; right: 10px; bottom: 6px; color: #6d6254; font-size: 0.8rem; }
+#score .strip, #score .clefs, #score .cursor { position: absolute; top: 0; left: 0; height: 100%; }
+#score .strip { will-change: transform; }
+#score .strip > div { position: absolute; top: 0; }
+#score svg { display: block; }
+#score .clefs { background: #f5efe3; box-shadow: 6px 0 8px #f5efe3; }
+#score .cursor { width: 3px; background: var(--felt); opacity: 0.75; }
+#score .hit, #score .hit * { fill: #2f8a3b; }
+#score .due, #score .due * { fill: #c2410c; }
+#player.score #roll { flex: 0 0 clamp(90px, 24%, 170px); }
 #roll { flex: 1; min-height: 0; width: 100%; touch-action: none; }
 
 @media (max-height: 480px) {
@@ -66,6 +83,7 @@ button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; curso
   .field select, .check { min-height: 34px; }
   .field { font-size: 0.85rem; }
   .controls { gap: 4px 10px; margin-top: 2px; }
+  #options { padding: 4px 0 0; }
   #seek { height: 16px; margin: 2px 0 0; }
   .status, #player header button { min-height: 34px; }
 }
@@ -75,5 +93,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 dialog p { margin-top: 10px; color: var(--soft); }
 #convert-name { color: var(--text); overflow-wrap: anywhere; }
 dialog progress { width: 100%; height: 10px; margin-top: 18px; accent-color: var(--accent); }
+dialog .switch { margin-top: 14px; background: var(--ground); width: fit-content; }
+dialog meter { width: 100%; height: 12px; }
+#record-time { font-size: 2.4rem; font-variant-numeric: tabular-nums; color: var(--text); }
+#record-status.error { color: var(--error); }
 dialog .row { justify-content: flex-end; margin-top: 18px; }
 #convert-status.error { color: var(--error); }

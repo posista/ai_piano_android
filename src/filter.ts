@@ -1,5 +1,8 @@
 import type { Note } from './song.ts';
 
+/** Schwellen für Basic Pitch: Anschlag, Klang, Mindestlänge in Schritten von rund 12 ms. */
+export const THRESHOLDS = [0.7, 0.3, 8] as const;
+
 /**
  * Entfernt typische Fehlnoten der Tonerkennung:
  *  1. sehr leise Noten,

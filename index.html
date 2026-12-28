@@ -17,10 +17,11 @@
       <h1>AI Piano</h1>
       <p class="lead">Lade ein Klavierstück. Es wartet auf dich, bis du den richtigen Ton triffst.</p>
       <label class="load" id="drop">
-        <input type="file" id="file" accept=".mid,.midi,audio/*,video/mp4,video/webm" />
+        <input type="file" id="file" />
         <strong>Stück laden</strong>
-        <span>MIDI, MP3, WAV, M4A oder MP4</span>
+        <span>Noten: MIDI, MusicXML · Aufnahmen: MP3, WAV, M4A, MP4</span>
       </label>
+      <button id="record-open" class="wide">Selbst aufnehmen</button>
       <p id="home-status" role="status"></p>
       <h2>Deine Stücke</h2>
       <ul id="songs"></ul>
@@ -41,9 +42,24 @@
             <label><input type="radio" name="mode" value="video" /><span>Video</span></label>
           </fieldset>
           <fieldset class="switch">
+            <legend>Ansicht</legend>
+            <label><input type="radio" name="view" value="keys" /><span>Tasten</span></label>
+            <label><input type="radio" name="view" value="score" /><span>Noten</span></label>
+          </fieldset>
+          <button id="options-toggle" class="quiet" aria-expanded="false" aria-controls="options"></button>
+        </div>
+        <div class="controls" id="options">
+          <fieldset class="switch">
             <legend>Stufe</legend>
             <label><input type="radio" name="level" value="easy" /><span>Leicht</span></label>
+            <label><input type="radio" name="level" value="medium" /><span>Mittel</span></label>
             <label><input type="radio" name="level" value="original" /><span>Original</span></label>
+          </fieldset>
+          <fieldset class="switch">
+            <legend>Hände</legend>
+            <label><input type="radio" name="hands" value="left" /><span>Links</span></label>
+            <label><input type="radio" name="hands" value="both" /><span>Beide</span></label>
+            <label><input type="radio" name="hands" value="right" /><span>Rechts</span></label>
           </fieldset>
           <label class="field">Eingabe
             <select id="input">
@@ -63,6 +79,7 @@
           <button id="skip" class="quiet">Überspringen</button>
         </div>
       </header>
+      <div id="score" role="img" aria-label="Notenblatt" hidden></div>
       <canvas id="roll" role="img" aria-label="Fallende Noten über einer Klaviatur"></canvas>
     </section>
 
@@ -70,11 +87,29 @@
       <h2>In Noten umwandeln</h2>
       <p id="convert-name"></p>
       <p>Am besten klappt eine reine Klavieraufnahme. Gesang, Schlagzeug und andere Instrumente führen zu falschen Noten.</p>
+      <label class="check" id="drums-label"><input type="checkbox" id="drums" /> Schlagzeug herausfiltern</label>
       <progress id="progress" max="1" value="0" hidden></progress>
       <p id="convert-status" role="status"></p>
       <div class="row">
         <button id="convert-cancel" class="quiet">Abbrechen</button>
         <button id="convert-start" class="primary" autofocus>Umwandeln</button>
+      </div>
+    </dialog>
+
+    <dialog id="record">
+      <h2>Selbst aufnehmen</h2>
+      <fieldset class="switch">
+        <legend>Quelle</legend>
+        <label><input type="radio" name="source" value="mic" checked /><span>Mikrofon</span></label>
+        <label><input type="radio" name="source" value="midi" /><span>MIDI-Keyboard</span></label>
+      </fieldset>
+      <p id="record-hint"></p>
+      <p id="record-time" hidden>0:00</p>
+      <meter id="level" min="0" max="1" value="0" aria-label="Lautstärke" hidden></meter>
+      <p id="record-status" role="status"></p>
+      <div class="row">
+        <button id="record-cancel" class="quiet">Abbrechen</button>
+        <button id="record-start" class="primary" autofocus>Aufnahme starten</button>
       </div>
     </dialog>
   </body>

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Erzeugt Klavierklänge aus einem SoundFont für tools/mic-benchmark.mjs.
-Aufruf: python3 tools/mic-benchmark.py SOUNDFONT.sf2 AUSGABEORDNER   (braucht fluidsynth)"""
+Aufruf: python3 tools/mic-benchmark.py SOUNDFONT.sf2 AUSGABEORDNER [STARTZAHL]   (braucht fluidsynth)"""
 import random, struct, subprocess, sys, wave, json, os
 
 sf, out = sys.argv[1:3]
 os.makedirs(out, exist_ok=True)
-random.seed(3)
+random.seed(int(sys.argv[3]) if len(sys.argv) > 3 else 3)
 SHAPES = {"Einzelton": [0], "Oktave": [0, 12], "Terz": [0, 4], "Dreiklang": [0, 4, 7], "Moll": [0, 3, 7], "Vierklang": [0, 4, 7, 10]}
 events, chords, t = [], [], 1.0
 for i in range(240):

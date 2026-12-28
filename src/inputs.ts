@@ -1,7 +1,7 @@
-import { BUFFER, heard } from './listener.ts';
+import { BUFFER, Listener } from './listener.ts';
 
 /** Verbindet alle angeschlossenen MIDI-Keyboards, auch später eingesteckte. */
-export async function connectMidi(onKey: (pitch: number, down: boolean) => void, onStatus: (text: string) => void) {
+export async function connectMidi(onKey: (pitch: number, down: boolean, velocity: number) => void, onStatus: (text: string) => void) {
   if (!navigator.requestMIDIAccess) {
     throw new Error('Dieser Browser kann keine MIDI-Keyboards ansprechen. Nimm Chrome oder Edge, oder wähle das Mikrofon.');
   }
@@ -20,11 +20,11 @@ export async function connectMidi(onKey: (pitch: number, down: boolean) => void,
         if (!data) return;
         const [status, pitch, velocity] = data;
         const type = status & 0xf0;
-        if (type === 0x90 && velocity > 0) onKey(pitch, true);
-        else if (type === 0x80 || type === 0x90) onKey(pitch, false);
+        if (type === 0x90 && velocity > 0) onKey(pitch, true, velocity / 127);
+        else if (type === 0x80 || type === 0x90) onKey(pitch, false, 0);
       };
     }
-    onStatus(names.length ? `Verbunden: ${names.join(', ')}` : 'Kein Keyboard gefunden. Stecke es ein, es wird automatisch erkannt.');
+    onStatus(names.length ? `Verbunden: ${names.join(', ')}. Drücke eine Taste zum Testen.` : 'Kein Keyboard gefunden. Stecke es ein, es wird automatisch erkannt.');
   };
   access.onstatechange = bind;
   bind();
@@ -34,14 +34,10 @@ export async function connectMidi(onKey: (pitch: number, down: boolean) => void,
   };
 }
 
-/** Hört über das Mikrofon auf die Töne, die expected() gerade nennt. Es wird nichts gespeichert. */
-export async function connectMicrophone(
-  expected: () => { open: number[]; chord: number[] },
-  onHeard: (pitch: number) => void,
-) {
+/** Öffnet das Mikrofon ohne die Sprachfilter des Geräts, denn die verfälschen Klaviertöne. */
+export async function openMicrophone(fftSize: number) {
   let stream: MediaStream;
   try {
-    // Die Sprachfilter des Handys würden Klaviertöne verfälschen, deshalb alle aus.
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
@@ -50,27 +46,34 @@ export async function connectMicrophone(
   }
   const context = new AudioContext();
   await context.resume();
-  const analyser = new AnalyserNode(context, { fftSize: BUFFER });
+  const analyser = new AnalyserNode(context, { fftSize });
   context.createMediaStreamSource(stream).connect(analyser);
-  const samples = new Float32Array(BUFFER);
-  const last = new Map<number, number>();
-
-  const timer = setInterval(() => {
-    const now = context.currentTime;
-    const { open, chord } = expected();
-    // Derselbe Anschlag darf nicht zweimal zählen, wenn ein Ton wiederholt wird.
-    const fresh = open.filter((p) => now - (last.get(p) ?? -1) > 0.25);
-    if (!fresh.length) return;
-    analyser.getFloatTimeDomainData(samples);
-    for (const pitch of heard(samples, context.sampleRate, fresh, chord)) {
-      last.set(pitch, now);
-      onHeard(pitch);
-    }
-  }, 30);
-
-  return () => {
-    clearInterval(timer);
+  let open = true;
+  const close = () => {
+    if (!open) return;
+    open = false;
     stream.getTracks().forEach((t) => t.stop());
     void context.close();
+  };
+  return { stream, context, analyser, close };
+}
+
+/** Hört über das Mikrofon auf die Töne, die expected() gerade nennt. Es wird nichts gespeichert. */
+export async function connectMicrophone(
+  expected: () => { open: number[]; chord: number[] },
+  onHeard: (pitch: number) => void,
+) {
+  const { context, analyser, close } = await openMicrophone(BUFFER);
+  const samples = new Float32Array(BUFFER);
+  const listener = new Listener(context.sampleRate);
+  const timer = setInterval(() => {
+    const { open, chord } = expected();
+    if (!open.length) return;
+    analyser.getFloatTimeDomainData(samples);
+    listener.hear(samples, context.currentTime, open, chord).forEach(onHeard);
+  }, 30);
+  return () => {
+    clearInterval(timer);
+    close();
   };
 }

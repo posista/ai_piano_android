@@ -54,7 +54,11 @@ export class Roll {
     this.wrong.set(pitch, performance.now() + 350);
   }
 
+  /** Nur die Klaviatur zeigen, ohne fallende Noten (für das Notenblatt). */
+  keysOnly = false;
+
   private get keyboardTop() {
+    if (this.keysOnly) return 4;
     return this.height - Math.min(170, Math.max(90, this.height * 0.27));
   }
 
@@ -115,26 +119,29 @@ export class Roll {
     const lit = new Map<number, string>();
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
-    for (const n of engine.notes) {
+    
+    for (const n of engine.all) {
       if (n.start > engine.position + SECONDS_VISIBLE) break;
       if (n.end < engine.position) continue;
       const k = byPitch.get(n.pitch);
-      if (!k) continue;
+      if (!k || (this.keysOnly && n.start > engine.position)) continue;
       const color = engine.hits.has(n) ? COLOR.hit : COLOR[n.hand];
       const bottom = top - (n.start - engine.position) * scale;
       const h = Math.max(6, (n.end - n.start) * scale - 2);
       const inset = Math.min(2, k.width * 0.08);
       g.fillStyle = color;
+      g.globalAlpha = engine.isBacking(n) ? 0.3 : 1; // spielt die App
       g.beginPath();
       g.roundRect(k.x + inset, bottom - h, k.width - 2 * inset, h, Math.min(5, k.width / 4));
       g.fill();
-      if (k.width >= 15 && h >= 16 && bottom <= top + 1) {
+      if (!engine.isBacking(n) && k.width >= 15 && h >= 16 && bottom <= top + 1) {
         const name = noteName(n.pitch);
         g.fillStyle = COLOR.ink;
         g.font = `600 ${Math.min(14, k.width * (name.length > 1 ? 0.42 : 0.6))}px system-ui, sans-serif`;
         g.fillText(name, k.x + k.width / 2, bottom - 5);
       }
-      if (n.start <= engine.position && (engine.mode === 'video' || engine.hits.has(n))) lit.set(n.pitch, color);
+      g.globalAlpha = 1;
+      if (!engine.isBacking(n) && n.start <= engine.position && (engine.mode === 'video' || engine.hits.has(n))) lit.set(n.pitch, color);
     }
 
     // Klaviatur
@@ -161,6 +168,10 @@ export class Roll {
           g.fillText(name, k.x + k.width / 2, top + h - 9);
         }
       }
+    }
+    if (this.keysOnly) {
+      g.fillStyle = COLOR.background;
+      g.fillRect(0, 0, width, top);
     }
     // Der rote Filzstreifen über den Tasten ist zugleich die Anschlaglinie.
     g.fillStyle = COLOR.felt;

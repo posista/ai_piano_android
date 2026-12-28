@@ -1,18 +1,24 @@
 import { Engine, type Mode } from './engine.ts';
 import { connectMicrophone, connectMidi } from './inputs.ts';
 import { Roll } from './roll.ts';
-import { noteName, parseMidi, simplify, type Song } from './song.ts';
-import { allSongs, deleteSong, saveSong } from './store.ts';
+import { $, bindRadio } from './dom.ts';
+import { initHome } from './home.ts';
+import { engrave, guessBars } from './notation.ts';
+import { Score } from './score.ts';
+import { arrange, noteName, type Hands, type Level, type Song } from './song.ts';
 import { Synth } from './synth.ts';
-import { transcribe, withoutExtension } from './transcribe.ts';
-
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const radio = (name: string) => document.querySelectorAll<HTMLInputElement>(`input[name=${name}]`);
 
 // ---------- Einstellungen (nur auf diesem Gerät) ----------
-const settings = { mode: 'wait' as Mode, level: 'original' as 'easy' | 'original', speed: 100, sound: true };
+const settings = {
+  mode: 'wait' as Mode,
+  view: 'keys' as 'keys' | 'score',
+  level: 'original' as Level,
+  hands: 'both' as Hands,
+  speed: 100,
+  sound: true,
+};
 try { Object.assign(settings, JSON.parse(localStorage.getItem('settings') ?? '{}')); } catch { /* Standardwerte */ }
-const remember = () => { try { localStorage.setItem('settings', JSON.stringify(settings)); } catch { /* egal */ } };
+const remember = () => { showSummary(); try { localStorage.setItem('settings', JSON.stringify(settings)); } catch { /* egal */ } };
 
 // ---------- Spielen ----------
 const synth = new Synth();
@@ -35,9 +41,17 @@ function key(pitch: number, down: boolean, strict: boolean) {
   if (!engine.press(pitch, strict)) roll.flashWrong(pitch);
 }
 
+const score = new Score($('score'));
+
 function startEngine(at = -1.5) {
   if (!song) return;
-  const e = new Engine(settings.level === 'easy' ? simplify(song.notes) : song.notes, settings.mode);
+  failure = '';
+  let { play, backing } = arrange(song.notes, settings.level, settings.hands);
+  if (!play.length) {
+    failure = `In diesem Stück hat die ${settings.hands === 'left' ? 'linke' : 'rechte'} Hand nichts zu spielen. Es laufen beide Hände.`;
+    ({ play, backing } = arrange(song.notes, settings.level, 'both'));
+  }
+  const e = new Engine(play, settings.mode, backing);
   e.speed = settings.speed / 100;
   e.onNote = (n) => synth.play(n.pitch, n.velocity, (n.end - n.start) / e.speed);
   e.onFinish = () => { finished = true; showPlaying(); };
@@ -45,13 +59,28 @@ function startEngine(at = -1.5) {
   engine = e;
   finished = false;
   $<HTMLInputElement>('seek').max = String(e.duration);
-  roll.setRange(e.notes.map((n) => n.pitch));
+  roll.setRange(e.all.map((n) => n.pitch));
   showPlaying();
+  void showView();
+}
+
+/** Schaltet zwischen fallenden Noten und Notenblatt um. */
+async function showView() {
+  const notation = settings.view === 'score';
+  $('score').hidden = !notation;
+  $('player').classList.toggle('score', notation);
+  roll.keysOnly = notation;
+  if (!notation || !engine || !song) return;
+  $('score').classList.toggle('guessed', !song.bars);
+  try {
+    await score.show(engrave(engine.notes, song.bars ?? guessBars(song.notes)));
+  } catch {
+    failure = 'Das Notenblatt konnte nicht geladen werden. Beim ersten Mal braucht es Internet.';
+  }
 }
 
 function openSong(next: Song) {
   song = next;
-  failure = '';
   $('title').textContent = next.name;
   $('home').hidden = true;
   $('player').hidden = false;
@@ -89,6 +118,7 @@ async function setInput(next: typeof input) {
   input = next;
   inputStatus = failure = '';
   $<HTMLSelectElement>('input').value = next;
+  showSummary();
   try {
     let stop = () => {};
     if (next === 'midi') {
@@ -136,6 +166,7 @@ function frame(time: number) {
   if (engine) {
     engine.tick(elapsed);
     roll.draw(engine);
+    if (settings.view === 'score') score.draw(engine);
     const seek = $<HTMLInputElement>('seek');
     if (!seek.matches(':active')) seek.value = String(Math.max(0, engine.position));
     const text = failure || statusText();
@@ -161,26 +192,45 @@ $<HTMLSelectElement>('input').onchange = (e) => {
   synth.unlock();
   void setInput((e.target as HTMLSelectElement).value as typeof input);
 };
-for (const r of radio('mode')) {
-  r.checked = r.value === settings.mode;
-  r.onchange = () => {
-    settings.mode = r.value as Mode;
-    engine?.setMode(settings.mode);
-    if (input === 'mic') void setInput('mic');
-    applySound();
-    remember();
-  };
+bindRadio('mode', settings.mode, (value) => {
+  settings.mode = value as Mode;
+  engine?.setMode(settings.mode);
+  if (input === 'mic') void setInput('mic');
+  applySound();
+  remember();
+});
+bindRadio('view', settings.view, (value) => {
+  settings.view = value as typeof settings.view;
+  void showView();
+  remember();
+});
+/** Stufe oder Hände geändert: an derselben Stelle mit neuer Auswahl weitermachen. */
+function rearrange() {
+  const playing = engine?.playing ?? false;
+  synth.silence();
+  startEngine(finished ? undefined : engine?.position);
+  if (playing) void setPlaying(true);
+  remember();
 }
-for (const r of radio('level')) {
-  r.checked = r.value === settings.level;
-  r.onchange = () => {
-    settings.level = r.value as typeof settings.level;
-    const playing = engine?.playing ?? false;
-    startEngine(finished ? undefined : engine?.position);
-    if (playing) void setPlaying(true);
-    remember();
-  };
+bindRadio('level', settings.level, (value) => { settings.level = value as Level; rearrange(); });
+bindRadio('hands', settings.hands, (value) => { settings.hands = value as Hands; rearrange(); });
+
+const options = $('options-toggle');
+const showOptions = (open: boolean) => {
+  options.setAttribute('aria-expanded', String(open));
+  $('options').hidden = !open;
+};
+options.onclick = () => showOptions(options.getAttribute('aria-expanded') !== 'true');
+showOptions(innerWidth >= 900 && innerHeight >= 600);
+const LABELS = {
+  easy: 'Leicht', medium: 'Mittel', original: 'Original', left: 'linke Hand', both: 'beide Hände', right: 'rechte Hand',
+  touch: 'Bildschirmtasten', midi: 'MIDI', mic: 'Mikrofon',
+};
+function showSummary() {
+  options.textContent = [LABELS[settings.level], LABELS[settings.hands], LABELS[input], `${settings.speed} %`].join(' · ');
 }
+showSummary();
+
 const speed = $<HTMLInputElement>('speed');
 const showSpeed = () => { $('speed-text').textContent = `${settings.speed} %`; };
 speed.value = String(settings.speed);
@@ -207,107 +257,5 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) void setPlaying(false); });
 
-// ---------- Übersicht ----------
-async function showSongs() {
-  const songs = await allSongs().catch(() => [] as Song[]);
-  const items = songs.map((s) => {
-    const li = document.createElement('li');
-    const open = Object.assign(document.createElement('button'), { className: 'open', textContent: s.name });
-    open.onclick = () => openSong(s);
-    const remove = Object.assign(document.createElement('button'), { className: 'delete', textContent: 'Löschen' });
-    remove.setAttribute('aria-label', `${s.name} löschen`);
-    remove.onclick = async () => {
-      if (!confirm(`„${s.name}“ von diesem Gerät löschen?`)) return;
-      await deleteSong(s.id);
-      await showSongs();
-    };
-    li.append(open, remove);
-    return li;
-  });
-  const sample = document.createElement('li');
-  const play = Object.assign(document.createElement('button'), { className: 'open', textContent: 'Ode an die Freude (Beispiel)' });
-  play.onclick = async () => {
-    try {
-      const data = await (await fetch('./ode_an_die_freude.mid')).arrayBuffer();
-      openSong(parseMidi(data, 'Ode an die Freude'));
-    } catch (e) { showHomeError(e); }
-  };
-  sample.append(play);
-  $('songs').replaceChildren(...items, sample);
-}
-
-function showHomeError(e: unknown) {
-  $('home-status').textContent = e instanceof Error ? e.message : String(e);
-}
-
-async function add(next: Song) {
-  try {
-    await saveSong(next);
-    await showSongs();
-  } catch {
-    showHomeError(new Error('Das Stück konnte nicht gespeichert werden, vermutlich ist der Speicher voll. Üben geht trotzdem.'));
-  }
-  openSong(next);
-}
-
-async function load(file: File) {
-  $('home-status').textContent = '';
-  try {
-    if (/\.midi?$/i.test(file.name) || /midi/.test(file.type)) await add(parseMidi(await file.arrayBuffer(), withoutExtension(file.name)));
-    else askToConvert(file);
-  } catch (e) { showHomeError(e); }
-}
-
-function askToConvert(file: File) {
-  const dialog = $<HTMLDialogElement>('convert');
-  const start = $<HTMLButtonElement>('convert-start');
-  const progress = $<HTMLProgressElement>('progress');
-  const status = $('convert-status');
-  const abort = new AbortController();
-  $('convert-name').textContent = file.name;
-  status.textContent = '';
-  status.className = '';
-  progress.hidden = true;
-  start.hidden = false;
-  dialog.showModal();
-  dialog.onclose = () => abort.abort();
-  $('convert-cancel').onclick = () => dialog.close();
-  start.onclick = async () => {
-    start.hidden = true;
-    progress.hidden = false;
-    progress.removeAttribute('value');
-    status.textContent = 'Aufnahme wird gelesen …';
-    try {
-      const result = await transcribe(file, (share) => {
-        progress.value = share;
-        status.textContent = `Noten werden erkannt: ${Math.round(share * 100)} %`;
-      }, abort.signal);
-      if (abort.signal.aborted) return;
-      dialog.close();
-      await add(result);
-    } catch (e) {
-      if (abort.signal.aborted) return;
-      progress.hidden = true;
-      status.className = 'error';
-      status.textContent = (e as Error).message;
-    }
-  };
-}
-
-const file = $<HTMLInputElement>('file');
-file.onchange = () => {
-  if (file.files?.[0]) void load(file.files[0]);
-  file.value = '';
-};
-const drop = $('drop');
-document.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
-document.addEventListener('dragleave', () => drop.classList.remove('over'));
-document.addEventListener('drop', (e) => {
-  e.preventDefault();
-  drop.classList.remove('over');
-  const dropped = e.dataTransfer?.files[0];
-  if (dropped && !$('home').hidden) void load(dropped);
-});
-
-void showSongs();
+initHome(openSong, () => !!$('home').hidden);
 if (import.meta.env.PROD) void navigator.serviceWorker?.register('./sw.js').catch(() => {});
