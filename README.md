@@ -59,8 +59,12 @@ Mikrofon und MIDI erlauben Browser nur über `https://` oder `localhost`.
 ## Veröffentlichen
 
 Jeder Push auf `web-app` testet, baut und veröffentlicht die Seite über **GitHub Pages** mit der Quelle
-„GitHub Actions“. Der Workflow (`.github/workflows/web.yml`) aktiviert Pages für das Repo selbst, dafür ist
-kein Handgriff nötig. Schlägt ein Test fehl, wird nichts veröffentlicht und die alte Fassung bleibt online.
+„GitHub Actions“ (`.github/workflows/web.yml`). Schlägt ein Test fehl, wird nichts veröffentlicht und die alte
+Fassung bleibt online.
+
+**Einmalig von Hand nötig:** Der automatische Token der Actions darf Pages nicht anlegen (Fehler
+„Resource not accessible by integration“). Der Repo-Besitzer setzt deshalb einmal
+**Settings → Pages → Build and deployment → Source: GitHub Actions**. Danach läuft der Workflow durch.
 Nach dem Veröffentlichen prüft der Workflow die öffentliche Adresse auf HTTP 200 und öffnet dort ein Stück.
 Der Branch `gh-pages` wird nicht mehr benutzt.
 
