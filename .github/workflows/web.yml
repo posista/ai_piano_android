@@ -1,18 +1,22 @@
 name: Web-App prüfen und veröffentlichen
 
-# Baut bei jedem Push auf web-app die Seite und legt sie im Branch gh-pages ab.
+# Jeder Push auf web-app: Tests, Build, dann Veröffentlichung über GitHub Pages (Actions als Quelle).
+# Schlägt ein Test fehl, wird nichts veröffentlicht und die alte Fassung bleibt online.
 on:
   push:
     branches: [web-app]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
-concurrency: web
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
-  web:
+  pruefen:
+    name: Tests und Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,17 +27,65 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Browser-Tests an der fertigen Seite
-        run: npx playwright test
+      - name: Browser-Tests, auch unter dem Unterpfad der Veröffentlichung
+        run: npx playwright test --project=pc --project=handy --project=unterpfad
         env:
           CHROME_PATH: /usr/bin/google-chrome
-      - name: Nach gh-pages legen
-        working-directory: dist
+
+  veroeffentlichen:
+    name: Auf GitHub Pages veröffentlichen
+    needs: pruefen
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      seite: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Aktiviert Pages für dieses Repo, falls noch nicht geschehen (Quelle: GitHub Actions)
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  pruefen-veroeffentlicht:
+    name: Öffentliche Seite prüfen
+    needs: veroeffentlichen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Warten, bis die Adresse HTTP 200 liefert
+        env:
+          URL: ${{ needs.veroeffentlichen.outputs.seite }}
         run: |
-          touch .nojekyll
-          git init -q -b gh-pages
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -qm "Seite aus ${GITHUB_SHA::7}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$URL")
+            echo "HTTP $code ($i)"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+      - name: Stück öffnen und abspielen, unter dem Repo-Unterpfad
+        run: npx playwright test --project=veroeffentlicht
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          PAGES_URL: ${{ needs.veroeffentlichen.outputs.seite }}

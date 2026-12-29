@@ -34,14 +34,7 @@ export function parseMusicXml(data: Uint8Array, name: string): Song {
     if (!lead) continue;
     // Sekunden für eine Stelle im Takt, auch bei Tempowechseln mitten im Takt.
     const changes = [{ at: 0, bpm: tempo }, ...(tempos.get(index) ?? [])];
-    const seconds = (at: number) => {
-      let sum = 0;
-      changes.forEach((c, i) => {
-        const until = Math.min(at, changes[i + 1]?.at ?? Infinity);
-        if (until > c.at || i === changes.length - 1) sum += ((until - c.at) * 60) / c.bpm;
-      });
-      return sum;
-    };
+    const seconds = (at: number) => secondsAt(changes, at);
     bars.push({ time, beats: lead.beats, unit: lead.unit, fifths: lead.fifths });
     for (const part of all) {
       for (const n of part[index]?.notes ?? []) {
@@ -72,6 +65,21 @@ function unpack(data: Uint8Array): string {
   const file = (root && files[root]) || Object.entries(files).find(([n]) => !n.startsWith('META-INF'))?.[1];
   if (!file) throw new Error('In dieser MXL-Datei stecken keine Noten.');
   return strFromU8(file);
+}
+
+export interface TempoChange { at: number; bpm: number }
+
+/**
+ * Sekunden bis zur Stelle `at` (in Vierteln), wenn sich das Tempo unterwegs ändert. `changes` ist nach
+ * Stelle sortiert, der erste Eintrag steht bei 0. Jeder Abschnitt zählt nur bis zur nächsten Änderung.
+ */
+export function secondsAt(changes: TempoChange[], at: number): number {
+  let sum = 0;
+  changes.forEach((c, i) => {
+    const end = Math.min(at, changes[i + 1]?.at ?? Infinity);
+    if (end > c.at) sum += ((end - c.at) * 60) / c.bpm;
+  });
+  return sum;
 }
 
 interface XmlNote { pitch: number; at: number; length: number; staff: number; tiedFrom: boolean }

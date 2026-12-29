@@ -1,4 +1,4 @@
-import { Engine, type Mode } from './engine.ts';
+import { Engine, resultText, type Mode } from './engine.ts';
 import { connectMicrophone, connectMidi } from './inputs.ts';
 import { Roll } from './roll.ts';
 import { $, bindRadio } from './dom.ts';
@@ -79,8 +79,13 @@ async function showView() {
   }
 }
 
-function openSong(next: Song) {
+/** Vorschau eines umgewandelten Stücks: keep() speichert es, solange es noch nicht übernommen ist. */
+let keepSong: (() => Promise<void>) | undefined;
+
+function openSong(next: Song, keep?: () => Promise<void>) {
   song = next;
+  keepSong = keep;
+  $('preview').hidden = !keep;
   $('title').textContent = next.name;
   $('home').hidden = true;
   $('player').hidden = false;
@@ -89,7 +94,8 @@ function openSong(next: Song) {
 
 function closeSong() {
   setPlaying(false);
-  engine = song = undefined;
+  engine = song = keepSong = undefined;
+  $('preview').hidden = true;
   setInput('touch');
   $('player').hidden = true;
   $('home').hidden = false;
@@ -151,10 +157,7 @@ function applySound() {
 
 function statusText() {
   if (!engine) return '';
-  if (finished) {
-    const errors = engine.mistakes === 1 ? '1 Fehlgriff' : `${engine.mistakes} Fehlgriffe`;
-    return `Geschafft! ${engine.hits.size} von ${engine.notes.length} Noten gespielt, ${errors}.`;
-  }
+  if (finished) return resultText(engine);
   if (engine.waiting) return `Spiele: ${engine.missing.sort((a, b) => a - b).map(noteName).join(' + ')}`;
   return inputStatus;
 }
@@ -179,7 +182,24 @@ function frame(time: number) {
 }
 requestAnimationFrame(frame);
 
-$('back').onclick = closeSong;
+$('back').onclick = () => {
+  if (keepSong && !confirm('Das Stück ist noch nicht gespeichert. Wirklich verwerfen?')) return;
+  closeSong();
+};
+$('discard').onclick = closeSong;
+$('keep').onclick = async () => {
+  const keep = keepSong;
+  if (!keep) return;
+  $<HTMLButtonElement>('keep').disabled = true;
+  try {
+    await keep();
+    closeSong();
+  } catch (e) {
+    failure = (e as Error).message;
+  } finally {
+    $<HTMLButtonElement>('keep').disabled = false;
+  }
+};
 $('play').onclick = () => { failure = ''; void setPlaying(!engine?.playing); };
 $('skip').onclick = () => engine?.skip();
 $('seek').oninput = (e) => {

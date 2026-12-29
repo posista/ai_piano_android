@@ -15,7 +15,7 @@ test('Videomodus läuft durch und meldet das Ende', async ({ page }) => {
   await page.getByText('Video', { exact: true }).click();
   await page.locator('#seek').fill('15');
   await page.click('#play');
-  await expect(page.locator(status)).toContainText('Geschafft!', { timeout: 15_000 });
+  await expect(page.locator(status)).toHaveText('Wiedergabe beendet.', { timeout: 15_000 });
   await expect(page.locator('#play')).toHaveText('Nochmal');
 });
 
@@ -50,10 +50,12 @@ test('MIDI-Keyboard: ganzes Stück fehlerfrei durchspielen', async ({ page }) =>
   await page.selectOption('#input', 'midi');
   await expect(page.locator(status)).toContainText('Verbunden: Testkeyboard');
   await page.click('#play');
-  for (const chord of odeChords()) {
+  for (const { time, pitches } of odeChords()) {
+    // Erst spielen, wenn das Stück bei diesem Akkord steht. Ein früherer Anschlag zählt nicht.
+    await expect.poll(() => page.inputValue('#seek').then(Number)).toBeCloseTo(time, 1);
     await expect(page.locator(status)).toHaveText(/^Spiele/);
-    await page.evaluate((c) => { (window as any).keys(true, c); }, chord);
-    await page.evaluate((c) => { (window as any).keys(false, c); }, chord);
+    await page.evaluate((c) => { (window as any).keys(true, c); }, pitches);
+    await page.evaluate((c) => { (window as any).keys(false, c); }, pitches);
   }
   await expect(page.locator(status)).toHaveText('Geschafft! 54 von 54 Noten gespielt, 0 Fehlgriffe.');
 });
@@ -65,7 +67,7 @@ test('Mikrofon: richtige Akkorde zählen, falsche und zu tiefe nicht', async ({ 
   await page.selectOption('#input', 'mic');
   await page.click('#play');
   const at = () => page.inputValue('#seek');
-  for (const [i, chord] of odeChords().slice(0, 8).entries()) {
+  for (const [i, { pitches: chord }] of odeChords().slice(0, 8).entries()) {
     await expect(page.locator(status)).toHaveText(/^Spiele/);
     const here = await at();
     if (i % 3 === 1) {
@@ -83,7 +85,7 @@ test('Mikrofon: richtige Akkorde zählen, falsche und zu tiefe nicht', async ({ 
 });
 
 test('startet nach dem ersten Besuch ohne Internet', async ({ page, context }) => {
-  await page.goto('/');
+  await page.goto('./');
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await context.setOffline(true);
   await page.reload();

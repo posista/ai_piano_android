@@ -206,3 +206,26 @@ export function arrange(notes: Note[], level: Level, hands: Hands): { play: Note
     .flatMap((n) => [n, { ...n, pitch: n.pitch >= 33 ? n.pitch - 12 : n.pitch + 12 }]);
   return { play: [...top, ...low].sort(byStart), backing };
 }
+
+/**
+ * Standard-MIDI-Datei zum Stück: rechte und linke Hand auf eigenen Spuren, 120 BPM, so dass eine Sekunde
+ * im Stück einer Sekunde in der Datei entspricht.
+ */
+export function toMidi(song: Song): Uint8Array<ArrayBuffer> {
+  const midi = new Midi();
+  midi.name = song.name;
+  midi.header.setTempo(120);
+  for (const hand of ['right', 'left'] as const) {
+    const notes = song.notes.filter((n) => n.hand === hand);
+    if (!notes.length) continue;
+    const track = midi.addTrack();
+    track.name = hand === 'right' ? 'Rechte Hand' : 'Linke Hand';
+    for (const n of notes) {
+      track.addNote({ midi: n.pitch, time: n.start, duration: Math.max(0.05, n.end - n.start), velocity: n.velocity });
+    }
+  }
+  const data = midi.toArray();
+  const bytes = new Uint8Array(new ArrayBuffer(data.length));
+  bytes.set(data);
+  return bytes;
+}

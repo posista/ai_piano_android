@@ -16,17 +16,22 @@ export const test = base.extend<{ clean: void }>({
 });
 export { expect };
 
-/** Die Akkorde des Beispielstücks in Spielreihenfolge. */
-export function odeChords(): number[][] {
-  const chords = new Map<string, number[]>();
+/** Die Akkorde des Beispielstücks in Spielreihenfolge, mit ihrer Zeit im Stück in Sekunden. */
+export function odeChords(): { time: number; pitches: number[] }[] {
+  const chords = new Map<string, { time: number; pitches: number[] }>();
   for (const t of new Midi(readFileSync('public/ode_an_die_freude.mid')).tracks) {
-    for (const n of t.notes) chords.set(n.time.toFixed(2), [...(chords.get(n.time.toFixed(2)) ?? []), n.midi]);
+    for (const n of t.notes) {
+      const key = n.time.toFixed(2);
+      const chord = chords.get(key) ?? { time: n.time, pitches: [] };
+      chord.pitches.push(n.midi);
+      chords.set(key, chord);
+    }
   }
-  return [...chords].sort((a, b) => Number(a[0]) - Number(b[0])).map(([, pitches]) => pitches);
+  return [...chords.values()].sort((a, b) => a.time - b.time);
 }
 
 export async function openSample(page: Page) {
-  await page.goto('/');
+  await page.goto('./');
   await page.getByText('Ode an die Freude (Beispiel)').click();
   await expect(page.locator('#title')).toHaveText('Ode an die Freude');
 }

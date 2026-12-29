@@ -25,7 +25,12 @@
       <p id="home-status" role="status"></p>
       <h2>Deine Stücke</h2>
       <ul id="songs"></ul>
-      <p class="small">Alles bleibt auf diesem Gerät. Nichts wird hochgeladen.</p>
+      <div class="row backup">
+        <button id="backup-save" class="quiet">Sicherung speichern</button>
+        <button id="backup-load" class="quiet">Sicherung laden</button>
+        <input type="file" id="restore" accept=".json,application/json" hidden />
+      </div>
+      <p class="small">Alles bleibt auf diesem Gerät. Nichts wird hochgeladen. Die Sicherung ist eine Datei, die du selbst aufbewahrst.</p>
     </main>
 
     <section id="player" hidden>
@@ -34,6 +39,11 @@
           <button id="back" class="quiet" aria-label="Zurück zur Übersicht">←</button>
           <h2 id="title"></h2>
           <button id="play" class="primary"></button>
+        </div>
+        <div class="row preview" id="preview" hidden>
+          <p>Vorschau: noch nicht gespeichert</p>
+          <button id="discard" class="quiet">Verwerfen</button>
+          <button id="keep" class="primary">Übernehmen</button>
         </div>
         <div class="row controls">
           <fieldset class="switch">

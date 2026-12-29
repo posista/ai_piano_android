@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { Engine } from '../src/engine.ts';
+import { Engine, EARLY_WINDOW, resultText } from '../src/engine.ts';
 import { cleanUp } from '../src/filter.ts';
 import { BUFFER, Listener } from '../src/listener.ts';
+import { secondsAt } from '../src/musicxml.ts';
 import { engrave, guessBars, spell, type Sign } from '../src/notation.ts';
 import { removeDrums } from '../src/percussion.ts';
-import { arrange, guessKey, makeSong, parseMidi, splitHands, toChords, type Bar, type Note } from '../src/song.ts';
+import { arrange, guessKey, makeSong, parseMidi, splitHands, toChords, toMidi, type Bar, type Note } from '../src/song.ts';
+import { makeBackup, readBackup } from '../src/backup.ts';
 
 const note = (pitch: number, start: number, length = 0.4, velocity = 0.7): Note => ({
   pitch, start, end: start + length, velocity, hand: pitch >= 60 ? 'right' : 'left',
@@ -105,14 +107,48 @@ describe('Wartemodus', () => {
     expect(e.waiting).toBe(true);
     expect(e.missing).toEqual([60]);
   });
-  it('holt auf, wenn jemand vorausspielt, und endet', () => {
+  it('lässt einen kurzen Vorgriff gelten, holt danach auf und endet', () => {
     const e = start(chord, 'wait');
     let done = 0;
     e.onFinish = () => done++;
-    for (const p of [60, 64, 67, 72]) e.press(p);
+    run(e, 0.8);
+    for (const p of [60, 64, 67]) e.press(p);
+    expect(e.mistakes).toBe(0);
     run(e, 1.5);
+    expect(e.position).toBe(2);
+    expect(e.waiting).toBe(true);
+    e.press(72);
+    run(e, 1);
     expect(done).toBe(1);
-    expect(e.hits.size).toBe(4);
+    expect(resultText(e)).toBe('Geschafft! 4 von 4 Noten gespielt, 0 Fehlgriffe.');
+  });
+  it('zählt einen Anschlag vor dem Zielakkord als Fehlgriff, wenn er zu früh kommt', () => {
+    expect(EARLY_WINDOW).toBeGreaterThan(0);
+    const e = start(chord, 'wait');
+    run(e, 0.2);
+    expect(e.press(60)).toBe(false);
+    expect(e.mistakes).toBe(1);
+    expect(e.hits.size).toBe(0);
+    expect(e.missing).toEqual([60, 64, 67]);
+  });
+  it('erfasst verpasste Noten und übersprungene Akkorde', () => {
+    const e = start(chord, 'wait');
+    run(e, 2);
+    e.press(60);
+    e.skip();
+    expect(e.stats).toMatchObject({ played: 0, missed: 3, skipped: 1 });
+    run(e, 1.5);
+    e.skip();
+    run(e, 1);
+    expect(e.stats).toMatchObject({ played: 0, missed: 4, skipped: 2 });
+  });
+  it('meldet das Ende mit Treffern, Fehlgriffen und Verpassten', () => {
+    const e = start(chord, 'wait');
+    run(e, 2);
+    for (const p of [60, 64, 67]) e.press(p);
+    e.skip();
+    run(e, 1);
+    expect(resultText(e)).toBe('Geschafft! 3 von 4 Noten gespielt, 0 Fehlgriffe, 1 verpasst, 1 Akkord übersprungen.');
   });
   it('kann überspringen und zurückspulen', () => {
     const e = start(chord, 'wait');
@@ -205,6 +241,19 @@ describe('Schlagzeugfilter', () => {
 });
 
 describe('Videomodus', () => {
+  it('zählt verpasste Noten und meldet bei reinem Zuhören „Wiedergabe beendet“', () => {
+    const e = start([note(60, 0.5), note(62, 1)], 'video');
+    run(e, 3);
+    expect(e.stats).toMatchObject({ played: 0, missed: 2, presses: 0 });
+    expect(resultText(e)).toBe('Wiedergabe beendet.');
+  });
+  it('nennt bei Anschlägen den Stand am Ende', () => {
+    const e = start([note(60, 0.5), note(62, 1)], 'video');
+    run(e, 0.5);
+    e.press(60);
+    run(e, 3);
+    expect(resultText(e)).toBe('Wiedergabe beendet: 1 von 2 Noten getroffen, 0 Fehlgriffe, 1 verpasst.');
+  });
   it('läuft im halben Tempo halb so schnell durch und spielt jede Note einmal', () => {
     const played: number[] = [];
     const e = start([note(60, 0.5), note(62, 1)], 'video');
@@ -283,3 +332,46 @@ describe('Mikrofon', () => {
     expect(hear(sound([{ pitch: 60, age: 0.68 }]))).toEqual([]);
   });
 });
+
+describe('Tempo in MusicXML', () => {
+  it('rechnet 120 BPM mit einem Wechsel auf 60 BPM nach zwei Vierteln richtig', () => {
+    const changes = [{ at: 0, bpm: 120 }, { at: 2, bpm: 60 }];
+    expect([0, 1, 2, 3, 4].map((at) => secondsAt(changes, at))).toEqual([0, 0.5, 1, 2, 3]);
+  });
+  it('zählt bei einem einzigen Tempo einfach durch', () => {
+    expect(secondsAt([{ at: 0, bpm: 60 }], 2.5)).toBe(2.5);
+  });
+});
+
+describe('Export und Sicherung', () => {
+  const song = makeSong('Probe', [
+    { pitch: 60, start: 0, end: 0.5, velocity: 0.8, hand: 'right' },
+    { pitch: 48, start: 0.25, end: 1.25, velocity: 0.6, hand: 'left' },
+    { pitch: 67, start: 0.5, end: 1, velocity: 0.7, hand: 'right' },
+  ], [{ time: 0, beats: 4, unit: 4, fifths: 2 }]);
+
+  it('schreibt eine MIDI-Datei mit beiden Händen, die sich wieder einlesen lässt', () => {
+    const bytes = toMidi(song);
+    expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('MThd');
+    const back = parseMidi(bytes, 'Probe');
+    expect(back.notes.map((n) => [n.pitch, +n.start.toFixed(3), +n.end.toFixed(3), n.hand])).toEqual([
+      [60, 0, 0.5, 'right'], [48, 0.25, 1.25, 'left'], [67, 0.5, 1, 'right'],
+    ]);
+  });
+  it('sichert die Bibliothek und liest sie unverändert wieder ein', () => {
+    expect(readBackup(makeBackup([song, { ...song, id: 'zwei', name: 'Zwei' }]))).toEqual([song, { ...song, id: 'zwei', name: 'Zwei' }]);
+  });
+  it('lehnt fremde, andere Versionen und beschädigte Sicherungen ab', () => {
+    const backup = (songs: unknown[], extra: object = {}) => JSON.stringify({ format: 'ai-piano-sicherung', version: 1, songs, ...extra });
+    const note = { pitch: 60, start: 0, end: 1, velocity: 0.5, hand: 'right' };
+    const one = (more: object) => backup([{ id: 'a', name: 'A', added: 1, notes: [{ ...note, ...more }] }]);
+    expect(() => readBackup('kein JSON')).toThrow('keine Sicherungsdatei');
+    expect(() => readBackup(JSON.stringify({ songs: [] }))).toThrow('keine Sicherungsdatei');
+    expect(() => readBackup(backup([], { version: 2 }))).toThrow('anderen Version');
+    expect(readBackup(one({}))).toHaveLength(1);
+    for (const bad of [{ pitch: 200 }, { end: -1 }, { hand: 'mitte' }, { velocity: 2 }, { start: NaN }]) {
+      expect(() => readBackup(one(bad))).toThrow('beschädigt');
+    }
+  });
+});
+

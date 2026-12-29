@@ -13,12 +13,19 @@ Alles läuft im Browser: kein Server, keine Konten, keine Uploads.
 **Stücke**
 - Noten laden: MIDI und MusicXML (`.musicxml`, `.xml`, `.mxl`), z. B. aus MuseScore
 - Aufnahmen laden: MP3, WAV, M4A, MP4. Sie werden auf dem Gerät in Noten umgewandelt, Schlagzeug lässt sich vorher herausfiltern.
-- Selbst aufnehmen: über das Mikrofon oder notengenau vom MIDI-Keyboard
+  Das Ergebnis erscheint zuerst als **Vorschau**: anhören, dann **Übernehmen** speichert es, **Verwerfen** verwirft es.
+- Selbst aufnehmen: über das Mikrofon (wie eine Aufnahme als Vorschau) oder notengenau vom MIDI-Keyboard
 - Stücke bleiben im Browser gespeichert, die App startet nach dem ersten Besuch auch offline
+- **MIDI-Export:** Jedes Stück lässt sich über „MIDI“ als Standard-MIDI-Datei speichern, Rechte und linke Hand auf eigenen Spuren.
+- **Sicherung:** „Sicherung speichern“ schreibt die ganze Bibliothek in eine JSON-Datei, „Sicherung laden“ liest sie
+  wieder ein. Gleiche Stücke werden dabei ersetzt. Jede Datei wird vor dem Speichern geprüft, beschädigte Dateien werden abgelehnt.
 
 **Üben**
+- **Ergebnis:** Am Ende stehen Treffer, Fehlgriffe, verpasste Noten und übersprungene Akkorde.
 - **Warten:** Das Stück hält an jeder Note, bis alle Töne gespielt sind. „Überspringen“ hilft, wenn man hängt.
-- **Video:** Das Stück läuft durch, Tempo 25–125 %
+  Ein Anschlag zählt, wenn er höchstens 0,3 s vor dem Akkord kommt (kurze Vorgriffe bleiben erlaubt).
+  Früher gedrückte Tasten zählen als Fehlgriff.
+- **Video:** Das Stück läuft durch, Tempo 25–125 %. Wer nur zuhört, sieht am Ende „Wiedergabe beendet“.
 - **Stufen:** Leicht (einzelne Noten), Mittel (Melodie und ruhige Bassnoten in Oktaven), Original
 - **Hände:** links, rechts oder beide. Die andere Hand spielt die App mit.
 - **Ansicht:** fallende Noten oder klassisches Notenblatt
@@ -41,8 +48,9 @@ Voraussetzung: Node.js 22 oder neuer.
 ```bash
 npm ci
 npm run dev           # Entwicklung, Adresse steht im Terminal
-npm test              # Tests der Logik
-npm run test:browser  # baut die App und prüft sie in Chrome (einmalig: npx playwright install chromium)
+npm test              # Tests der Logik (Noten, Wartemodus, Mikrofon, Export, Sicherung, MusicXML-Tempo)
+npm run test:browser  # baut die App und prüft sie in Chrome: lokal, unter einem Unterpfad und Import-/Aufnahme-Abläufe
+                      # Chrome-Pfad per CHROME_PATH, z. B. CHROME_PATH=/usr/bin/google-chrome
 npm run build         # fertige Seite in dist/
 ```
 
@@ -50,9 +58,11 @@ Mikrofon und MIDI erlauben Browser nur über `https://` oder `localhost`.
 
 ## Veröffentlichen
 
-Jeder Push auf `web-app` testet, baut und legt die Seite in den Branch `gh-pages`. Schlägt ein Test fehl,
-bleibt die alte Fassung online. Einmalig nötig:
-**Settings → Pages → Deploy from a branch → `gh-pages` / `(root)` → Save**.
+Jeder Push auf `web-app` testet, baut und veröffentlicht die Seite über **GitHub Pages** mit der Quelle
+„GitHub Actions“. Der Workflow (`.github/workflows/web.yml`) aktiviert Pages für das Repo selbst, dafür ist
+kein Handgriff nötig. Schlägt ein Test fehl, wird nichts veröffentlicht und die alte Fassung bleibt online.
+Nach dem Veröffentlichen prüft der Workflow die öffentliche Adresse auf HTTP 200 und öffnet dort ein Stück.
+Der Branch `gh-pages` wird nicht mehr benutzt.
 
 ## Aufbau
 
@@ -68,7 +78,9 @@ bleibt die alte Fassung online. Einmalig nötig:
 | `src/transcribe.ts`, `src/transcribe.worker.ts` | Aufnahme in Noten umwandeln (Basic Pitch) |
 | `src/percussion.ts`, `src/filter.ts` | Schlagzeug vorher, Fehlnoten nachher entfernen |
 | `src/main.ts`, `src/home.ts` | Bedienung: Spielansicht und Übersicht |
+| `src/backup.ts` | Sicherung der Bibliothek als JSON, mit Prüfung beim Einlesen |
 | `src/synth.ts`, `src/store.ts`, `src/sw.js` | Klang, Speicher, Offline-Betrieb |
+| `tools/serve-subpath.mjs` | Liefert die Seite unter `/ai_piano_android/` aus, wie GitHub Pages |
 
 ## Messwerte
 

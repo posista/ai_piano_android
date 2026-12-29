@@ -6,6 +6,22 @@ export type Mode = 'video' | 'wait';
 const HIT_WINDOW = 0.35;
 /** Wer im Wartemodus vorausspielt, wird mit diesem Vielfachen des Tempos eingeholt. */
 const CATCH_UP = 8;
+/** Im Wartemodus zählt ein Anschlag höchstens so viele Sekunden vor dem Zielakkord. Kurze Vorgriffe bleiben erlaubt. */
+export const EARLY_WINDOW = 0.3;
+
+export interface Stats {
+  /** Gespielte Noten (Treffer). */
+  played: number;
+  /** Alle Noten, die zu spielen sind. */
+  total: number;
+  mistakes: number;
+  /** Noten, die nicht gespielt wurden. */
+  missed: number;
+  /** Übersprungene Akkorde (nur im Wartemodus). */
+  skipped: number;
+  /** Tastenanschläge während der Wiedergabe. */
+  presses: number;
+}
 
 /**
  * Ablauf eines Stücks, ohne Bildschirm und ohne Ton. Bekommt die vergangene Zeit über tick()
@@ -28,6 +44,12 @@ export class Engine {
   readonly hits = new Set<Note>();
   readonly held = new Set<number>();
   mistakes = 0;
+  /** Tastenanschläge während der Wiedergabe. */
+  presses = 0;
+  /** Noten, die vorbeigelaufen sind, ohne gespielt zu werden. */
+  readonly misses = new Set<Note>();
+  /** Akkorde, die im Wartemodus übersprungen wurden. */
+  readonly skipped = new Set<Chord>();
   /** Wird für jede Note aufgerufen, die die App selbst spielen soll. */
   onNote: (note: Note) => void = () => {};
   onFinish: () => void = () => {};
@@ -35,6 +57,7 @@ export class Engine {
   private next = 0; // Index des nächsten Akkords
   private nextBacking = 0;
   private struck = new Set<number>(); // Töne des Zielakkords, die schon angeschlagen wurden
+  private judged = 0; // Noten vor diesem Index sind abgehakt (Treffer oder verpasst)
 
   /** backing = Noten, die die App begleitend selbst spielt. */
   constructor(readonly notes: Note[], public mode: Mode, backing: Note[] = []) {
@@ -81,9 +104,11 @@ export class Engine {
         this.target.notes.forEach(this.onNote);
         this.next++;
       }
+      this.judge(this.position - HIT_WINDOW);
     }
     this.playBacking();
     if (!this.target && this.position >= this.duration) {
+      this.judge(Infinity);
       this.playing = false;
       this.onFinish();
     }
@@ -96,16 +121,23 @@ export class Engine {
   press(pitch: number, strict = false): boolean {
     this.held.add(pitch);
     if (!this.playing) return true;
+    this.presses++;
     if (this.mode === 'video') return this.markNearest(pitch);
 
-    if (!this.target?.notes.some((n) => n.pitch === pitch)) {
-      if (this.target) this.mistakes++;
-      return !this.target;
+    const target = this.target;
+    if (!target?.notes.some((n) => n.pitch === pitch)) {
+      if (target) this.mistakes++;
+      return !target;
+    }
+    // Zu früh: der Zielakkord ist noch weiter weg als der kurze Vorgriff erlaubt
+    if (this.position < target.time - EARLY_WINDOW) {
+      this.mistakes++;
+      return false;
     }
     this.struck.add(pitch);
     if (strict) for (const p of this.struck) if (!this.held.has(p)) this.struck.delete(p);
     if (!this.missing.length) {
-      this.target.notes.forEach((n) => this.hits.add(n));
+      target.notes.forEach((n) => this.hits.add(n));
       this.advance();
     }
     return true;
@@ -116,9 +148,25 @@ export class Engine {
     if (strict) this.struck.delete(pitch);
   }
 
-  /** Akkord auslassen, wenn man hängt. */
+  /** Akkord auslassen, wenn man hängt. Seine Noten gelten als verpasst. */
   skip() {
-    if (this.mode === 'wait' && this.target) this.advance();
+    const target = this.target;
+    if (this.mode !== 'wait' || !target) return;
+    this.skipped.add(target);
+    for (const n of target.notes) if (!this.hits.has(n)) this.misses.add(n);
+    this.advance();
+  }
+
+  /** Stats über den aktuellen Stand, wie die Anzeige sie braucht. */
+  get stats(): Stats {
+    return {
+      played: this.hits.size,
+      total: this.notes.length,
+      mistakes: this.mistakes,
+      missed: this.misses.size,
+      skipped: this.skipped.size,
+      presses: this.presses,
+    };
   }
 
   seek(time: number) {
@@ -129,7 +177,22 @@ export class Engine {
     if (this.nextBacking < 0) this.nextBacking = this.backing.length;
     this.struck.clear();
     for (const n of this.hits) if (n.start >= time) this.hits.delete(n);
-    if (time <= 0) this.mistakes = 0;
+    for (const n of this.misses) if (n.start >= time) this.misses.delete(n);
+    for (const c of this.skipped) if (c.time >= time) this.skipped.delete(c);
+    const first = this.notes.findIndex((n) => n.start >= time - HIT_WINDOW);
+    this.judged = first < 0 ? this.notes.length : first;
+    if (time <= 0) {
+      this.mistakes = 0;
+      this.presses = 0;
+    }
+  }
+
+  /** Hakt alle Noten ab, deren Zeitfenster vor `until` vorbei ist. Nicht gespielte gelten als verpasst. */
+  private judge(until: number) {
+    while (this.judged < this.notes.length && this.notes[this.judged].start < until) {
+      const note = this.notes[this.judged++];
+      if (!this.hits.has(note)) this.misses.add(note);
+    }
   }
 
   setMode(mode: Mode) {
@@ -148,6 +211,7 @@ export class Engine {
     this.struck.clear();
   }
 
+
   private markNearest(pitch: number): boolean {
     let best: Note | undefined;
     for (const n of this.notes) {
@@ -159,4 +223,20 @@ export class Engine {
     else this.mistakes++;
     return !!best;
   }
+}
+
+/** Ergebnistext am Ende eines Stücks. Im Videomodus ohne Tastenanschlag heißt es nur „Wiedergabe beendet“. */
+export function resultText(e: Engine): string {
+  const s = e.stats;
+  const notes = `${s.played} von ${s.total} Noten`;
+  const mistakes = s.mistakes === 1 ? '1 Fehlgriff' : `${s.mistakes} Fehlgriffe`;
+  const extra = [
+    s.missed ? `${s.missed} verpasst` : '',
+    s.skipped ? `${s.skipped} ${s.skipped === 1 ? 'Akkord' : 'Akkorde'} übersprungen` : '',
+  ].filter(Boolean).map((t) => `, ${t}`).join('');
+  if (e.mode === 'video') {
+    if (!s.presses) return 'Wiedergabe beendet.';
+    return `Wiedergabe beendet: ${notes} getroffen, ${mistakes}${extra}.`;
+  }
+  return `Geschafft! ${notes} gespielt, ${mistakes}${extra}.`;
 }

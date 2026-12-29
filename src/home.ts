@@ -1,13 +1,16 @@
 import { $, bindRadio } from './dom.ts';
 import { recordMicrophone, recordMidi } from './record.ts';
-import { parseMidi, type Song } from './song.ts';
+import { makeBackup, readBackup } from './backup.ts';
+import { parseMidi, toMidi, type Song } from './song.ts';
 import { allSongs, deleteSong, saveSong } from './store.ts';
 import { transcribe, withoutExtension } from './transcribe.ts';
 
-let openSong: (song: Song) => void;
+/** Öffnet ein Stück. Mit keep ist es nur eine Vorschau: Erst keep() speichert es. */
+type Open = (song: Song, keep?: () => Promise<void>) => void;
+let openSong: Open;
 
-/** Übersicht: Stücke laden, aufnehmen, öffnen und löschen. busy() = gerade wird gespielt. */
-export function initHome(open: (song: Song) => void, busy: () => boolean) {
+/** Übersicht: Stücke laden, aufnehmen, öffnen, löschen, exportieren und sichern. busy() = gerade wird gespielt. */
+export function initHome(open: Open, busy: () => boolean) {
   openSong = open;
   const file = $<HTMLInputElement>('file');
   file.onchange = () => {
@@ -24,7 +27,33 @@ export function initHome(open: (song: Song) => void, busy: () => boolean) {
     if (dropped && !busy()) void load(dropped);
   });
   $('record-open').onclick = askToRecord;
+  $('backup-save').onclick = () => void saveBackup();
+  $('backup-load').onclick = () => $<HTMLInputElement>('restore').click();
+  const restore = $<HTMLInputElement>('restore');
+  restore.onchange = () => {
+    if (restore.files?.[0]) void restoreBackup(restore.files[0]);
+    restore.value = '';
+  };
   void showSongs();
+}
+
+/** Lädt eine Datei herunter, die nur auf diesem Gerät erzeugt wurde. */
+function download(name: string, bytes: BlobPart, type: string) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const link = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Dateiname ohne Zeichen, die Systeme nicht mögen. */
+const fileName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Stück';
+
+function showMessage(text: string, ok: boolean) {
+  const status = $('home-status');
+  status.textContent = text;
+  status.classList.toggle('ok', ok);
 }
 
 function button(className: string, textContent: string, onclick: () => void) {
@@ -35,13 +64,15 @@ async function showSongs() {
   const songs = await allSongs().catch(() => [] as Song[]);
   const items = songs.map((s) => {
     const li = document.createElement('li');
+    const exportMidi = button('export', 'MIDI', () => download(`${fileName(s.name)}.mid`, toMidi(s), 'audio/midi'));
+    exportMidi.setAttribute('aria-label', `${s.name} als MIDI-Datei speichern`);
     const remove = button('delete', 'Löschen', async () => {
       if (!confirm(`„${s.name}“ von diesem Gerät löschen?`)) return;
       await deleteSong(s.id);
       await showSongs();
     });
     remove.setAttribute('aria-label', `${s.name} löschen`);
-    li.append(button('open', s.name, () => openSong(s)), remove);
+    li.append(button('open', s.name, () => openSong(s)), exportMidi, remove);
     return li;
   });
   const sample = document.createElement('li');
@@ -55,7 +86,7 @@ async function showSongs() {
 }
 
 function showError(e: unknown) {
-  $('home-status').textContent = e instanceof Error ? e.message : String(e);
+  showMessage(e instanceof Error ? e.message : String(e), false);
 }
 
 async function add(song: Song) {
@@ -66,6 +97,40 @@ async function add(song: Song) {
     showError(new Error('Das Stück konnte nicht gespeichert werden, vermutlich ist der Speicher voll. Üben geht trotzdem.'));
   }
   openSong(song);
+}
+
+/** Umgewandelte Aufnahme: erst als Vorschau zum Anhören, gespeichert wird nur auf „Übernehmen“. */
+function preview(song: Song) {
+  openSong(song, async () => {
+    try {
+      await saveSong(song);
+    } catch {
+      throw new Error('Das Stück konnte nicht gespeichert werden, vermutlich ist der Speicher voll.');
+    }
+    await showSongs();
+  });
+}
+
+async function saveBackup() {
+  const songs = await allSongs().catch(() => [] as Song[]);
+  if (!songs.length) {
+    showMessage('Noch keine Stücke zum Sichern da.', false);
+    return;
+  }
+  download(`ai-piano-sicherung-${new Date().toISOString().slice(0, 10)}.json`, makeBackup(songs), 'application/json');
+  showMessage(`${songs.length} ${songs.length === 1 ? 'Stück' : 'Stücke'} gesichert.`, true);
+}
+
+async function restoreBackup(file: File) {
+  try {
+    if (file.size > 50e6) throw new Error('Die Sicherung ist zu groß, das ist keine Sicherungsdatei von AI Piano.');
+    const songs = readBackup(await file.text());
+    for (const song of songs) await saveSong(song);
+    await showSongs();
+    showMessage(`${songs.length} ${songs.length === 1 ? 'Stück' : 'Stücke'} aus der Sicherung übernommen. Gleiche Stücke wurden ersetzt.`, true);
+  } catch (e) {
+    showError(e);
+  }
 }
 
 /** Erkennt die Art der Datei am Inhalt, denn Endungen fehlen auf Handys oft. */
@@ -114,7 +179,7 @@ function askToConvert(file: File) {
       }, abort.signal);
       if (abort.signal.aborted) return;
       dialog.close();
-      await add(result);
+      preview(result);
     } catch (e) {
       if (abort.signal.aborted) return;
       progress.hidden = true;
